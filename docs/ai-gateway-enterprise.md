@@ -29,7 +29,6 @@ RAG 与工具仍经现有 Runtime 执行。客户端不能指定上游 URL、供
 | 版本绑定 | 启用配置必须提供实际安全目录 `catalogDigest`；配置修改使用 `expectedRevision`，旧草稿返回 409。 |
 | 跨节点硬占额 | 在 PostgreSQL 中锁定应用账户，原子检查预算、分钟请求数/Token 上界并创建唯一请求预留。不同网关进程共享约束。 |
 | 安全结算 | 用终态 Runtime 回执关联预留；成功消耗保守报价，确定未执行才释放，执行后未知保留占额。重复回执不重复扣除。 |
-| 审计 | 配置、身份、凭证与调用变化同事务写入工作区哈希链；数据库触发器禁止普通事件更新/删除。导出包含序号、前序哈希、链头和校验结果。 |
 | 用量与账单 | 按模型执行尝试读取上游报告的 Token、调用时费率估算、占额报价和负责人登记的供应商账单行。 |
 | 审计 | 配置、身份、凭证与调用变化同事务写入工作区哈希链；数据库触发器禁止普通事件更新/删除。导出包含序号、前序哈希、链头和校验结果。 |
 | 节点观察 | 已认证节点回报状态；超过 90 秒未报告显示 stale。配置了节点认证不等于节点健康或真实模型调用成功。 |
@@ -140,6 +139,21 @@ SCIM 实现 Users/Groups 的 GET、分页、POST、PUT、DELETE，以及受支�
 SCIM `externalId` 必须映射为此应用 OIDC 的 `sub`。默认角色为 viewer；组 externalId 可以映射 viewer/reviewer/operator，不能映射 Owner。停用、角色变化和身份配置变更撤销相关会话。联邦账号已有记录时禁止直接更换 issuer/client ID，以免重新绑定主体。单工作区当前最多 10,000 个联邦账号、1,000 个组，每组最多 1,000 个成员。
 
 关闭 `enabled` 撤销联邦登录和成员访问；`scimEnabled` 只控制机器同步入口。SCIM 令牌与 OIDC 客户端密钥不同，不能互相代替。管理员保存配置成功不代表真实 IdP 已完成端到端联调。
+
+### 本机 HTTPS 联调
+
+本地 Docker 部署可启动一个共用现有工作区数据库的 HTTPS 容器，原 HTTP 控制台可继续使用。为 HTTPS 容器挂载本机联调用 CA 签发的证书和密钥，使用已构建的赤翎镜像启动：
+
+```text
+scarlet-server -local-docker-https -addr 0.0.0.0:8080 -web /app/web \
+  -tls-cert /pilot/server.pem -tls-key /pilot/server-key.pem
+```
+
+- 容器使用 `SCARLET_ORIGIN=https://127.0.0.1:18944`，并通过私有环境传入现有 `db:5432` 的 `SCARLET_DB_DSN`。Docker 仅发布 `127.0.0.1:18944:8080`。如数据库网络是 `internal`，另接一个本机试点桥接网络用于回环端口发布。HTTPS 容器负责请求处理，原进程负责评估、报告和缓存维护。
+- 在本地 IdP 注册 `https://127.0.0.1:18944/api/v1/identity/<slug>/oidc/callback`，让 HTTPS 容器能够按 issuer 中的主机名访问 IdP。仅向该容器提供 `SSL_CERT_FILE` 指向的本机 CA、准确的 `SCARLET_OIDC_ALLOWED_ISSUERS` 和客户端密钥引用所需的私有环境变量。验收客户端使用自己的 CA 信任设置或隔离浏览器配置。
+- 在 `身份`页使用测试客户端及合成账号，按该客户端的实际 `sub` 经 SCIM 开通最小权限用户。验收企业登录、未开通账号的拒绝、停用后的会话撤销和原密码账号可用性。Dex 本地账号可用于真实 OIDC 往返，SCIM 同步仍需显式提供。网关 workload JWT 换取的调用凭证由应用独立获取。
+
+结束试点时，在工作区停用企业登录和 SCIM，再停止试点容器。
 
 ## 网关节点认证
 

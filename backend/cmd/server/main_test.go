@@ -31,6 +31,9 @@ func TestConsoleRoutes(t *testing.T) {
 		{http.MethodPost, "/", http.StatusMethodNotAllowed},
 		{http.MethodGet, "/api/v1/session", http.StatusUnauthorized},
 		{http.MethodPost, "/api/v1/session", http.StatusUnauthorized},
+		{http.MethodGet, "/scim/v2/local/ServiceProviderConfig", http.StatusUnauthorized},
+		{http.MethodPost, "/scim/v2/local/Users", http.StatusUnauthorized},
+		{http.MethodPatch, "/scim/v2/local/Groups/1", http.StatusUnauthorized},
 		{http.MethodGet, "/healthz", http.StatusNoContent},
 	} {
 		w := httptest.NewRecorder()
@@ -61,6 +64,24 @@ func TestLocalDockerOrigin(t *testing.T) {
 		if _, err := validateOrigin(tc.origin, tc.addr, tc.docker, false); err == nil {
 			t.Errorf("unexpectedly allowed origin %s with address %s and Docker=%v", tc.origin, tc.addr, tc.docker)
 		}
+	}
+}
+
+func TestLocalDockerHTTPSCompanionOrigin(t *testing.T) {
+	const addr = "0.0.0.0:8080"
+	if err := validateLocalDockerHTTPSOrigin("https://127.0.0.1:18944", addr); err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range []string{
+		"http://127.0.0.1:18944", "https://localhost:18944", "https://example.com:18944", "https://127.0.0.1",
+		"https://127.0.0.1:0", "https://127.0.0.1:018944", "https://127.0.0.1:18944/", "https://127.0.0.1:18944?test",
+	} {
+		if err := validateLocalDockerHTTPSOrigin(origin, addr); err == nil {
+			t.Errorf("accepted origin %s outside the HTTPS companion profile", origin)
+		}
+	}
+	if err := validateLocalDockerHTTPSOrigin("https://127.0.0.1:18944", "0.0.0.0:8081"); err == nil {
+		t.Fatal("accepted alternate container listener")
 	}
 }
 

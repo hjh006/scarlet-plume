@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"flag"
@@ -55,6 +56,9 @@ func run() error {
 	web := flag.String("web", "", "path to built Vue dist (optional)")
 	allowLoopback := flag.Bool("allow-insecure-loopback", false, "allow a localhost HTTP origin and plaintext PostgreSQL on literal loopback only")
 	localDocker := flag.Bool("local-docker", false, "use the loopback-published Docker preview and its private database")
+	localDockerHTTPS := flag.Bool("local-docker-https", false, "serve a loopback-published HTTPS companion with the local Docker database and no background workers")
+	tlsCert := flag.String("tls-cert", "", "HTTPS companion server certificate")
+	tlsKey := flag.String("tls-key", "", "HTTPS companion server private key")
 	flag.Parse()
 	switch *mode {
 	case "serve", "migrate", "bootstrap", "add-reviewer":
@@ -65,7 +69,17 @@ func run() error {
 	origin := envDefault("SCARLET_ORIGIN", "http://127.0.0.1:5173")
 	var secure bool
 	var err error
-	if *mode == "serve" || *localDocker {
+	if *localDockerHTTPS {
+		if *mode != "serve" || *localDocker || *allowLoopback || *tlsCert == "" || *tlsKey == "" {
+			return errors.New("local Docker HTTPS requires serve mode, a certificate and a key, and a separate listener")
+		}
+		if err := validateLocalDockerHTTPSOrigin(origin, *addr); err != nil {
+			return err
+		}
+		secure = true
+	} else if *tlsCert != "" || *tlsKey != "" {
+		return errors.New("TLS files require local Docker HTTPS companion mode")
+	} else if *mode == "serve" || *localDocker {
 		secure, err = validateOrigin(origin, *addr, *localDocker, *allowLoopback)
 		if err != nil {
 			return err
@@ -74,7 +88,7 @@ func run() error {
 
 	dsn := os.Getenv("SCARLET_DB_DSN")
 	var poolConfig *pgxpool.Config
-	if *localDocker {
+	if *localDocker || *localDockerHTTPS {
 		poolConfig, err = store.LocalDockerPostgresConfig(dsn)
 	} else {
 		poolConfig, err = store.PostgresConfig(dsn, *allowLoopback)
@@ -110,13 +124,13 @@ func run() error {
 		return addReviewer(ctx, st)
 	default:
 		var manager *managed.Manager
-		if key := os.Getenv("SCARLET_MANAGED_PG_KEY"); key != "" {
+		if key := os.Getenv("SCARLET_MANAGED_PG_KEY"); key != "" && !*localDockerHTTPS {
 			manager, err = managed.New(st, key, os.Getenv("SCARLET_MANAGED_PG_HOSTS"), *localDocker)
 			if err != nil {
 				return err
 			}
 		}
-		return serve(st, *addr, *web, origin, secure, manager)
+		return serve(st, *addr, *web, origin, secure, manager, *tlsCert, *tlsKey)
 	}
 }
 
@@ -198,7 +212,20 @@ func validateOrigin(origin, addr string, localDocker, allowLoopback bool) (bool,
 	return u.Scheme == "https", nil
 }
 
-func serve(st *store.Store, addr, web, origin string, secure bool, manager *managed.Manager) error {
+func validateLocalDockerHTTPSOrigin(origin, addr string) error {
+	secure, err := validateOrigin(origin, addr, false, false)
+	if err != nil || !secure || addr != "0.0.0.0:8080" {
+		return errors.New("local Docker HTTPS requires a loopback HTTPS origin and the Compose container port")
+	}
+	u, _ := url.Parse(origin)
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1 || port > 65535 || u.Host != "127.0.0.1:"+strconv.Itoa(port) {
+		return errors.New("local Docker HTTPS requires a canonical 127.0.0.1 origin with an explicit port")
+	}
+	return nil
+}
+
+func serve(st *store.Store, addr, web, origin string, secure bool, manager *managed.Manager, tlsCert, tlsKey string) error {
 	aiKey := os.Getenv("SCARLET_CLASSIFICATION_AI_KEY")
 	if aiKey == "" {
 		aiKey = os.Getenv("SCARLET_MANAGED_PG_KEY")
@@ -239,20 +266,28 @@ func serve(st *store.Store, addr, web, origin string, secure bool, manager *mana
 	}
 	shutdown, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if manager != nil {
-		go manager.Run(shutdown)
+	if tlsCert == "" {
+		if manager != nil {
+			go manager.Run(shutdown)
+		}
+		go runAssessmentWorker(shutdown, st)
+		go runOperationsReportWorker(shutdown, st)
+		go runGatewayCacheMaintenance(shutdown, st)
 	}
-	go runAssessmentWorker(shutdown, st)
-	go runOperationsReportWorker(shutdown, st)
-	go runGatewayCacheMaintenance(shutdown, st)
 	go func() {
 		<-shutdown.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		_ = server.Shutdown(ctx)
 	}()
-	slog.Info("Scarlet Plume API listening", "addr", addr)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	slog.Info("Scarlet Plume API listening", "addr", addr, "local_https_companion", tlsCert != "")
+	if tlsCert != "" {
+		server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		err = server.ListenAndServeTLS(tlsCert, tlsKey)
+	} else {
+		err = server.ListenAndServe()
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
@@ -261,6 +296,7 @@ func serve(st *store.Store, addr, web, origin string, secure bool, manager *mana
 func newHandler(api http.Handler, web string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", api)
+	mux.Handle("/scim/v2/", api)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
