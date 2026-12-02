@@ -549,3 +549,244 @@ form { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Standalone Django presentation. The Vue console mounts in #app. */
+body:not(:has(> #app)) {
+  --legacy-control-radius: 9px;
+  --legacy-control-fill: color-mix(in srgb, var(--surface) 75%, var(--surface-subtle));
+  --legacy-control-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 10%, transparent);
+  --legacy-panel-inset: clamp(.8rem, 2vw, 1.15rem);
+  --legacy-panel-gap: clamp(.75rem, 2vw, 1rem);
+  --legacy-panel-shadow: 0 2px 7px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+body:not(:has(> #app)) :is(.brand small, .reference-code, .stage-strip small) {
+  font-size: .75rem;
+}
+body:not(:has(> #app)) :is(
+  .eyebrow, .metric-label, .panel-heading p, .data-table thead th, .table-secondary,
+  .requirement-body p, .stage-strip strong, .detail-list dt, .evidence-ref,
+  .evidence-meta, .event-meta, .field-hint
+) {
+  font-size: .8125rem;
+}
+body:not(:has(> #app)) :is(.evidence-guidance, .timeline p, .errorlist, .login-description) {
+  font-size: .875rem;
+}
+body:not(:has(> #app)) .stages h3 { font-size: .9375rem; }
+body:not(:has(> #app)) .detail-list .source-link { font-size: inherit; }
+@media (prefers-color-scheme: dark) {
+  body:not(:has(> #app)) {
+    color-scheme: dark;
+    --paper: #10151d;
+    --surface: #151c27;
+    --surface-subtle: #1c283a;
+    --ink: #e8eef8;
+    --secondary: #b7c7dc;
+    --line: #34475e;
+    --input-line: #7893b7;
+    --nav-surface: #121b28;
+    --nav-hover: #1c2b40;
+    --nav-active: #223851;
+    --nav-text: #dce7f6;
+    --nav-muted: #a9bfdc;
+    --accent: #96c1ff;
+    --accent-soft: #213b58;
+    --primary: #2458d6;
+    --primary-hover: #1e4abb;
+    --success: #6adbb4;
+    --success-soft: #123b33;
+    --violet: #d1b9ff;
+    --violet-soft: #32274d;
+    --warning: #ffd286;
+    --warning-soft: #42321b;
+    --danger: #ff9e90;
+    --danger-soft: #482929;
+    --info: #a4caff;
+    --info-soft: #1f3551;
+    --focus: #a6cbff;
+    --legacy-panel-shadow: 0 2px 7px rgb(0 0 0 / 24%);
+    --masthead: linear-gradient(108deg, #202b50 0%, #192c43 37%, #17323e 62%, #2b2543 100%);
+  }
+}
+body:not(:has(> #app)) .metrics {
+  gap: var(--legacy-panel-gap);
+  margin-block-end: var(--legacy-panel-gap);
+  border: 0;
+  background: transparent;
+}
+body:not(:has(> #app)) .metrics > .metric {
+  --legacy-metric-ink: var(--accent);
+  min-inline-size: 0;
+  border: 0;
+}
+body:not(:has(> #app)) .metrics > .metric-in_review { --legacy-metric-ink: var(--warning); }
+body:not(:has(> #app)) .metrics > .metric-needs_work { --legacy-metric-ink: var(--violet); }
+body:not(:has(> #app)) .metrics > .metric-verified { --legacy-metric-ink: var(--success); }
+body:not(:has(> #app)) .metric-link {
+  min-block-size: 5.4rem;
+  gap: clamp(.4rem, 1vw, .75rem);
+  padding: .75rem var(--legacy-panel-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--legacy-panel-shadow);
+}
+body:not(:has(> #app)) .metric-link:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  background: var(--surface-subtle);
+}
+body:not(:has(> #app)) .metric-link > .icon:first-child {
+  inline-size: clamp(1.9rem, 3.2vw, 2.5rem);
+  block-size: clamp(1.9rem, 3.2vw, 2.5rem);
+  padding: .35rem;
+  border: 1px solid color-mix(in srgb, var(--legacy-metric-ink) 28%, transparent);
+  border-radius: var(--legacy-control-radius);
+  color: var(--legacy-metric-ink);
+  background: color-mix(in srgb, var(--legacy-metric-ink) 10%, var(--surface));
+}
+body:not(:has(> #app)) .metric-link > .icon:last-child { inline-size: .8rem; }
+body:not(:has(> #app)) .panel:not(.login-panel) { box-shadow: var(--legacy-panel-shadow); }
+body:not(:has(> #app)) :is(.dashboard-grid, .detail-grid) { gap: var(--legacy-panel-gap); }
+body:not(:has(> #app)) .detail-grid { margin-block-start: var(--legacy-panel-gap); }
+body:not(:has(> #app)) :is(.panel-heading, .detail-list, .evidence, .filter-bar) {
+  padding-inline: var(--legacy-panel-inset);
+}
+body:not(:has(> #app)) .panel-heading {
+  gap: .55rem .9rem;
+  padding-block: .95rem;
+}
+body:not(:has(> #app)) .filter-bar {
+  gap: .5rem .65rem;
+  padding-block: .7rem;
+  background: color-mix(in srgb, var(--surface-subtle) 65%, var(--surface));
+}
+body:not(:has(> #app)) .filter-bar select {
+  flex: 1 1 9rem;
+  min-inline-size: 0;
+  max-inline-size: 15rem;
+}
+@media (max-width: 25rem) {
+  body:not(:has(> #app)) .filter-bar label { flex-basis: 100%; }
+  body:not(:has(> #app)) .filter-bar select { max-inline-size: none; }
+  body:not(:has(> #app)) .metric-link {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline: .65rem;
+  }
+  body:not(:has(> #app)) .metric-link > .icon:last-child { display: none; }
+}
+body:not(:has(> #app)) .table-scroll {
+  overscroll-behavior-inline: contain;
+  scrollbar-color: var(--input-line) var(--surface-subtle);
+}
+body:not(:has(> #app)) .table-scroll:focus-visible { outline-offset: -3px; }
+body:not(:has(> #app)) .data-table thead th {
+  padding-block: .68rem;
+  border-block-end: 1px solid var(--line);
+  color: var(--ink);
+}
+body:not(:has(> #app)) .data-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--surface) 62%, var(--surface-subtle));
+}
+body:not(:has(> #app)) .data-table tbody tr:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--surface) 52%, var(--accent-soft));
+}
+body:not(:has(> #app)) .data-table .table-link {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 48%, transparent);
+}
+body:not(:has(> #app)) .data-table .table-link:is(:hover, :focus-visible) {
+  text-decoration-color: currentColor;
+}
+body:not(:has(> #app)) .badge {
+  min-block-size: 1.5rem;
+  padding: .2rem .56rem;
+  border-radius: 999px;
+}
+body:not(:has(> #app)) .badge.status {
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+body:not(:has(> #app)) .status::before { flex: none; }
+body:not(:has(> #app)) .panel > .empty-state {
+  margin: .8rem;
+  padding: 1.15rem;
+  border: 1px dashed var(--line);
+  border-radius: var(--legacy-control-radius);
+  background: var(--surface-subtle);
+}
+body:not(:has(> #app)) .messages .message {
+  padding: .68rem .9rem;
+  border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+  border-inline-start: 3px solid currentColor;
+  border-radius: var(--legacy-control-radius);
+  font-size: .875rem;
+}
+body:not(:has(> #app)) :is(.button, .icon-button) {
+  border-radius: var(--legacy-control-radius);
+  transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+body:not(:has(> #app)) .button {
+  min-height: 2.75rem;
+  padding-inline: .9rem;
+}
+body:not(:has(> #app)) .button-primary {
+  border-color: var(--primary);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%), var(--legacy-control-shadow);
+}
+body:not(:has(> #app)) .button-primary:hover:not(:disabled) {
+  border-color: var(--primary-hover);
+}
+body:not(:has(> #app)) .button-secondary {
+  border-color: var(--input-line);
+  color: var(--ink);
+  background: var(--legacy-control-fill);
+  box-shadow: var(--legacy-control-shadow);
+}
+body:not(:has(> #app)) .button-secondary:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+body:not(:has(> #app)) :is(.button, .icon-button):disabled {
+  border-color: var(--line);
+  color: var(--secondary);
+  background: var(--surface-subtle);
+  box-shadow: none;
+  opacity: 1;
+}
+body:not(:has(> #app)) :is(.field, .filter-bar) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea) {
+  min-height: 2.75rem;
+  border-color: var(--input-line);
+  border-radius: var(--legacy-control-radius);
+  background-color: var(--legacy-control-fill);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+body:not(:has(> #app)) :is(.field, .filter-bar) select:not([multiple], [size]) {
+  appearance: none;
+  padding-inline-end: 2.25rem;
+  background-image: linear-gradient(45deg, transparent 48%, var(--secondary) 49% 66%, transparent 67%),
+    linear-gradient(135deg, transparent 48%, var(--secondary) 49% 66%, transparent 67%);
+  background-position: right 16px center, right 11px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+body:not(:has(> #app)) :is(.field, .filter-bar) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):is(:focus, :hover:not(:disabled)) {
+  border-color: var(--accent);
+}
+body:not(:has(> #app)) :is(.field, .filter-bar) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):disabled {
+  border-color: var(--line);
+  color: var(--secondary);
+  background-color: var(--surface-subtle);
+  box-shadow: none;
+}
+body:not(:has(> #app)) :is(.field-error, .field, .filter-bar) :is(input, select, textarea)[aria-invalid="true"],
+body:not(:has(> #app)) .field-error :is(input, select, textarea),
+body:not(:has(> #app)) :is(.field, .filter-bar) :is(input, select, textarea):user-invalid {
+  border-color: var(--danger);
+}
+@media (forced-colors: active) {
+  body:not(:has(> #app)) :is(.field, .filter-bar) select:not([multiple], [size]) {
+    appearance: auto;
+    padding-inline-end: .75rem;
+    background-image: none;
+  }
+}
