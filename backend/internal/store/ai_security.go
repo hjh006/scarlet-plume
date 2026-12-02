@@ -8,6 +8,7 @@ import (
 	"github.com/hjh006/scarlet-plume/backend/pkg/aisecurity"
 	"github.com/hjh006/scarlet-plume/backend/pkg/gatewaygovernance"
 	"github.com/jackc/pgx/v5"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,6 +71,22 @@ func (s *Store) SaveAISecurityConfiguration(ctx context.Context, ws, actor, expe
 		}
 		if v.Revision != expected {
 			return ErrConflict
+		}
+		var previousKeys, nextKeys []aisecurity.ArtifactPublisher
+		if policy := v.Configuration.Policy.ArtifactProvenance; policy != nil {
+			previousKeys = policy.Publishers
+		}
+		if policy := cfg.Policy.ArtifactProvenance; policy != nil {
+			nextKeys = policy.Publishers
+		}
+		if !slices.Equal(previousKeys, nextKeys) {
+			role, err := checkRole(ctx, tx, ws, actor, true)
+			if err != nil {
+				return err
+			}
+			if role != "owner" {
+				return ErrForbidden
+			}
 		}
 		_, e = tx.Exec(ctx, `UPDATE plume.ai_security_configurations SET revision=revision+1,configuration=$2,updated_by=$3,updated_at=now() WHERE workspace_id=$1`, ws, raw, actor)
 		if e != nil {

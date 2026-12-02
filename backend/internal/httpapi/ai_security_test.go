@@ -3,6 +3,8 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/hjh006/scarlet-plume/backend/internal/store"
@@ -91,9 +93,24 @@ func TestAISecurityHTTPRolesGateExportAndNoRawBody(t *testing.T) {
 	cfg.Applications = []aisecurity.Application{{ID: "application", Enabled: true, PrincipalIDs: []string{"principal"}, DocumentIDs: []string{"document"}}}
 	cfg.Principals = []aisecurity.Principal{{ID: "principal", Enabled: true, ApplicationIDs: []string{"application"}}}
 	cfg.Documents = []aisecurity.Document{{ID: "document", Version: "v1", ACLVersion: "acl-v1", KnowledgeBaseID: "kb", Enabled: true, AllowedPrincipalIDs: []string{"principal"}}}
+	pub, key, e := ed25519.GenerateKey(nil)
+	must(e)
+	statement := aisecurity.ArtifactStatement{Kind: "skill", AssetID: "agents:verified-skill", PublisherID: "test-publisher",
+		Version: "v1", SourceRef: "private-registry/skills", Digest: strings.Repeat("a", 64)}
+	statement.Signature = hex.EncodeToString(ed25519.Sign(key, aisecurity.ArtifactSignatureMessage(statement)))
+	cfg.Policy.ArtifactProvenance = &aisecurity.ArtifactProvenancePolicy{
+		Publishers:        []aisecurity.ArtifactPublisher{{ID: statement.PublisherID, PublicKey: hex.EncodeToString(pub)}},
+		Statements:        []aisecurity.ArtifactStatement{statement},
+		SkillApplications: map[string][]string{statement.AssetID: {"application"}},
+	}
 	input := map[string]any{"expectedRevision": 0, "configuration": cfg}
 	call("PUT", base+"/configuration", input, ownerCookie, "", 403)
 	call("PUT", base+"/configuration", input, reviewCookie, origin, 403)
+	_, e = pool.Exec(ctx, `UPDATE plume.memberships SET role='operator' WHERE workspace_id=$1 AND user_id=$2`, ws.ID, viewer)
+	must(e)
+	call("PUT", base+"/configuration", input, viewerCookie, origin, 403)
+	_, e = pool.Exec(ctx, `UPDATE plume.memberships SET role='viewer' WHERE workspace_id=$1 AND user_id=$2`, ws.ID, viewer)
+	must(e)
 	call("PUT", base+"/configuration", input, ownerCookie, origin, 200)
 	call("PUT", base+"/configuration", input, ownerCookie, origin, 409)
 	var batch store.AISecurityEvaluation
