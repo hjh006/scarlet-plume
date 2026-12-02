@@ -97,8 +97,14 @@ func (s *Store) AssetCount(ctx context.Context, workspaceID int64) (int64, error
 }
 
 func (s *Store) OverviewCounts(ctx context.Context, workspaceID int64) (OverviewCounts, error) {
+	return readOverviewCounts(ctx, s.pool, workspaceID)
+}
+
+func readOverviewCounts(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, workspaceID int64) (OverviewCounts, error) {
 	var counts OverviewCounts
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT (SELECT count(*) FROM plume.assets WHERE workspace_id = $1),
 		       (SELECT count(*) FROM plume.activities WHERE workspace_id = $1),
 		       count(*),

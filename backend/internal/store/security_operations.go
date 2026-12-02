@@ -20,6 +20,8 @@ import (
 var operationsKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 
 const operationsSourceFields = `id,name,kind,owner_team,scope,created_at,last_seen,revoked_at`
+const maxActiveOperationsSources = 50
+const OperationsSourceBatchLimit = 20
 
 func scanOperationsSource(row pgx.Row) (OperationsSource, error) {
 	var source OperationsSource
@@ -47,24 +49,16 @@ func (s *Store) ListOperationsSources(ctx context.Context, workspaceID, actorID 
 }
 
 func (s *Store) CreateOperationsSource(ctx context.Context, workspaceID, actorID int64, input OperationsSourceInput, digest string) (OperationsSource, error) {
-	if !validCheckText(input.Name, 80) || !validCheckText(input.OwnerTeam, 80) || !digestPattern.MatchString(digest) || !slices.Contains([]string{"security_events", "postgres_control"}, input.Kind) {
+	if !validOperationsSourceCredentials(input, digest) || !slices.Contains([]string{"security_events", "postgres_control"}, input.Kind) {
 		return OperationsSource{}, ErrInvalid
 	}
 	var source OperationsSource
-	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		role, err := checkRole(ctx, tx, workspaceID, actorID, true)
-		if err != nil {
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := authorizeOperationsSourceCreation(ctx, tx, workspaceID, actorID, 1); err != nil {
+			if errors.Is(err, ErrRuntimeLimit) {
+				return ErrInvalid
+			}
 			return err
-		}
-		if role != "owner" {
-			return ErrForbidden
-		}
-		var count int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM plume.operations_sources WHERE workspace_id=$1 AND revoked_at IS NULL", workspaceID).Scan(&count); err != nil {
-			return err
-		}
-		if count >= 50 {
-			return ErrInvalid
 		}
 		scope := OperationsScope{}
 		if input.Kind == "postgres_control" {
@@ -78,10 +72,75 @@ func (s *Store) CreateOperationsSource(ctx context.Context, workspaceID, actorID
 		} else if input.JobID != 0 {
 			return ErrInvalid
 		}
-		source, err = scanOperationsSource(tx.QueryRow(ctx, `INSERT INTO plume.operations_sources(workspace_id,actor_id,name,kind,owner_team,scope,token_digest) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING `+operationsSourceFields, workspaceID, actorID, input.Name, input.Kind, input.OwnerTeam, scope, digest))
+		var err error
+		source, err = insertOperationsSource(ctx, tx, workspaceID, actorID, input, scope, digest)
 		return err
 	})
 	return source, storeError(err)
+}
+
+func (s *Store) CreateSecurityEventSources(ctx context.Context, workspaceID, actorID int64, names []string, ownerTeam string, digests []string) ([]OperationsSource, error) {
+	if len(names) == 0 || len(names) > OperationsSourceBatchLimit || len(names) != len(digests) {
+		return nil, ErrInvalid
+	}
+	inputs := make([]OperationsSourceInput, len(names))
+	seen := make(map[string]bool, len(names))
+	for i, name := range names {
+		input := OperationsSourceInput{Name: strings.TrimSpace(name), Kind: "security_events", OwnerTeam: strings.TrimSpace(ownerTeam)}
+		if seen[input.Name] || !validOperationsSourceCredentials(input, digests[i]) {
+			return nil, ErrInvalid
+		}
+		seen[input.Name] = true
+		inputs[i] = input
+	}
+	result := make([]OperationsSource, 0, len(inputs))
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		if err := authorizeOperationsSourceCreation(ctx, tx, workspaceID, actorID, len(inputs)); err != nil {
+			return err
+		}
+		for i, input := range inputs {
+			source, err := insertOperationsSource(ctx, tx, workspaceID, actorID, input, OperationsScope{}, digests[i])
+			if err != nil {
+				return err
+			}
+			result = append(result, source)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return result, nil
+}
+
+func validOperationsSourceCredentials(input OperationsSourceInput, digest string) bool {
+	return validCheckText(input.Name, 80) && validCheckText(input.OwnerTeam, 80) && digestPattern.MatchString(digest)
+}
+
+func authorizeOperationsSourceCreation(ctx context.Context, tx pgx.Tx, workspaceID, actorID int64, count int) error {
+	role, err := checkRole(ctx, tx, workspaceID, actorID, true)
+	if err != nil {
+		return err
+	}
+	if role != "owner" {
+		return ErrForbidden
+	}
+	// Keep the quota correct across concurrent single and batch requests.
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('plume:operations-source-quota', $1))`, workspaceID); err != nil {
+		return err
+	}
+	var active int
+	if err = tx.QueryRow(ctx, "SELECT count(*) FROM plume.operations_sources WHERE workspace_id=$1 AND revoked_at IS NULL", workspaceID).Scan(&active); err != nil {
+		return err
+	}
+	if active+count > maxActiveOperationsSources {
+		return ErrRuntimeLimit
+	}
+	return nil
+}
+
+func insertOperationsSource(ctx context.Context, tx pgx.Tx, workspaceID, actorID int64, input OperationsSourceInput, scope OperationsScope, digest string) (OperationsSource, error) {
+	return scanOperationsSource(tx.QueryRow(ctx, `INSERT INTO plume.operations_sources(workspace_id,actor_id,name,kind,owner_team,scope,token_digest) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING `+operationsSourceFields, workspaceID, actorID, input.Name, input.Kind, input.OwnerTeam, scope, digest))
 }
 
 func (s *Store) RevokeOperationsSource(ctx context.Context, workspaceID, actorID, id int64) error {
@@ -258,7 +317,7 @@ func (s *Store) ReceiveSecurityEvent(ctx context.Context, tokenDigest string, in
 				newCycle = input.ObservedAt.After(reviewed) && (latestClear == nil || input.ObservedAt.After(*latestClear))
 			}
 			if input.Outcome == "observed" && newCycle {
-				if err := tx.QueryRow(ctx, `INSERT INTO plume.checks(workspace_id,asset_id,requirement_code,owner_team,note,created_by) VALUES($1,$2,'G03',$3,$4,$5) RETURNING id`, workspaceID, assetID, source.OwnerTeam, "外部安全信号："+input.Rule+"。该结果为已授权来源的声明，需结合范围和证据复核。", actorID).Scan(&checkID); err != nil {
+				if err := tx.QueryRow(ctx, `INSERT INTO plume.checks(workspace_id,asset_id,requirement_code,owner_team,note,created_by) VALUES($1,$2,'G03',$3,$4,$5) RETURNING id`, workspaceID, assetID, source.OwnerTeam, "外部安全信号："+OperationsRuleLabel(input.Rule)+"。该结果为已授权来源的声明，需结合范围和证据复核。", actorID).Scan(&checkID); err != nil {
 					return err
 				}
 				if err := recordCheckEvent(ctx, tx, checkID, actorID, "created", "外部安全信号自动生成检查"); err != nil {
@@ -303,7 +362,7 @@ func (s *Store) ReceiveSecurityEvent(ctx context.Context, tokenDigest string, in
 				}
 				kind = "retest"
 			}
-			summary := fmt.Sprintf("来源声明 %s · 规则 %s · 类别 %s · %d 次 / %d 秒 · %s。原始日志未上传。", source.Name, input.Rule, input.Category, input.Count, input.WindowSeconds, input.Outcome)
+			summary := fmt.Sprintf("来源声明 %s · 规则 %s · 类别 %s · %d 次 / %d 秒 · %s。原始日志未上传。", source.Name, OperationsRuleLabel(input.Rule), input.Category, input.Count, input.WindowSeconds, input.Outcome)
 			if _, err := addEvidenceTx(ctx, tx, check, actorID, EvidenceInput{Kind: kind, SourceSystem: "安全事件集成", SourceRecord: fmt.Sprintf("operations-event:%d", result.ID), Summary: summary, ObservedAt: input.ObservedAt}, true); err != nil {
 				return err
 			}

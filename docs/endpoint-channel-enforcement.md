@@ -39,6 +39,50 @@ Windows 执行器提供 USB、打印与剪贴板相关接入。平台策略、�
 
 HMAC密钥、作用域和设备标识应在重启后保持一致；调整这些值需要登记新的来源绑定。平台不会获取这些原值。可以在管理员明确选择的交互会话中运行观察器；不要用Session0服务替代用户桌面剪贴板观察。
 
+## 端侧 AI 发现
+
+在「AI 安全 → 端侧影子 AI 发现」展开「下载端侧采集器」，按设备系统和架构下载，并使用同区的 SHA-256 清单核对文件。云端和客户内网部署共用同一流程。终端需要能访问平台 HTTPS 地址，并信任该服务证书的签发链。
+
+在「安全运营 → 集成来源 → 批量登记端侧设备」，工作区负责人一次可登记最多 20 台并分别下载设备 JSON。每份配置对应一个来源和一套凭证，按台经受控渠道交付。公共分发目录存放安装包和登录脚本。Windows 登录安装与组策略试点见 [AD 部署说明](/downloads/windows-discovery-deployment.md)。
+
+macOS 可将图形版解压到「应用程序」，或由管理员用 `.pkg` 部署到 `/Applications`。IT 在设备用户的登录会话内准备仅该用户可读写（`0600`）的登记文件，调用应用内的登记命令。登记成功后会使用该用户的登录任务，登录时及每 30 分钟检查一次。重复执行同一登记不会更换来源或启动重复任务。
+
+```sh
+"/Applications/赤翎端侧采集.app/Contents/MacOS/ScarletEndpointDiscovery" --enroll "$HOME/本机登记.json"
+```
+
+员工窗口展示报送目的、范围、时间和最近一次成功报送的工具与 Skills 明细，也可手动检查并报送。报送失败会保留上次成功的明细。明细保存在当前用户的私有应用目录。从旧版更新时，只有新版完成报送后的记录才提供工具与 Skills 明细。构建端用 `endpoint/macos-discovery/build.sh` 生成通用架构的 ZIP 和 PKG，企业分发前按 [Apple 要求完成签名和公证](https://developer.apple.com/documentation/Security/customizing-the-notarization-workflow)。
+
+| 系统 | 下载文件 | 运行方式 |
+| --- | --- | --- |
+| Windows x64 或 ARM64 | `scarlet-endpoint-agent-windows-amd64.exe` / `scarlet-endpoint-agent-windows-arm64.exe` | 在获准用户的 PowerShell 会话运行。 |
+| macOS Apple 芯片或 Intel | `scarlet-endpoint-agent-darwin-arm64.tar.gz` / `scarlet-endpoint-agent-darwin-amd64.tar.gz` | 解压，在获准用户的终端运行。客户分发按企业软件批准流程完成 [Apple 签名和公证](https://developer.apple.com/macos/distribution/)。 |
+| Linux x64 或 ARM64 | `scarlet-endpoint-agent-linux-amd64.tar.gz` / `scarlet-endpoint-agent-linux-arm64.tar.gz` | 解压后在目标用户和进程命名空间中运行。容器内采集只反映该容器可见的范围。 |
+
+一次采集复用安全事件来源凭证和设备 HMAC 标识。先按上表和前文的环境变量配置来源，再在获准的用户环境中运行。
+
+```sh
+./scarlet-endpoint-agent -url https://platform.example -ai-discovery
+```
+
+```powershell
+.\scarlet-endpoint-agent-windows-amd64.exe -url https://platform.example -ai-discovery
+```
+
+代理检查进程名，匹配内置的 AI 客户端和 CLI 名称。Skills 发现检查当前用户目录下的 `.agents/skills`、`.codex/skills`、`.claude/skills`、`.cursor/skills`、`.gemini/skills` 和 `.config/opencode/skills`，按一级文件夹中普通 `SKILL.md` 文件的存在性列出名称。`-ai-discovery-home` 可指定获准的绝对目录。代理上报设备引用、工具标识、Skill 名称、运行环境和采集状态，文件正文、进程参数、用户名及路径留在采集端。
+
+在「影子 AI 识别」查看进程观测、目录匹配和进程扫描覆盖，在「Skills 自动发现」核对运行环境、Skill 标记和目录扫描覆盖。进程标识与已发布且启用的应用标识严格匹配，其他匹配到的工具展示为未纳管线索，供经办人核对。未发布目录时显示待核对。扫描覆盖内置进程名称及固定 Skills 目录，结果属于单次观察。
+
+获准采集标记指纹时，可在现有命令行采集参数中添加 `-ai-discovery-skill-fingerprints`。该选项默认关闭。代理对允许目录下确切匹配的普通 `SKILL.md` 文件在终端计算 SHA-256，每个文件最多读取 64 KiB，最多处理本次选中的 256 个标记。超限、重定向、读取错误或采集期间变化的文件不产生摘要，目录扫描显示为部分完成。已获确认的标记名称仍可显示。上报中附带的是可选 `markerDigest`，正文、路径及标记内的文字元数据继续留在终端。旧采集器、Mac 和 Windows 员工端的默认名称采集保持兼容。
+
+「Skills 自动发现」按同一来源、设备、运行环境和名称比较两次有效指纹。展开设备观测可查看当前和上一摘要及观测时间，并可筛选标记内容变化。指纹反映的是所读取的标记版本，完整目录、外部脚本及其执行结果需各自取得证据。
+
+当前有效的工具或 Skill 观测可由工作区所有者、操作员登记复核。经办人记录在案，可选择批准、存在风险或临时例外，并填写依据。临时例外最长 90 天。当前没有指纹的 Skill 可登记风险，批准和例外须有对应观测指纹。新指纹与先前复核不符或例外到期时，该观测回到待复核范围。复核保存校验当前来源、观测时间、标记和复核版本，变更冲突时先刷新。复核状态供调查与排队使用，终端执行仍由独立策略及支持的执行点控制。
+
+平台按来源和设备保留最新快照。同一观测重复上报幂等，旧观测无法覆盖新观测。台账返回最近 30 天最多 100 条快照，撤销来源的记录可在历史筛选中核对。部署方可按需定期运行采集命令。
+
+## Windows 执行命令示例
+
 以下命令中的来源令牌和本地HMAC值均由环境提供；将 `https://platform.example` 替换为实际平台 origin，将策略编号替换为界面批准的编号。
 
 ```powershell

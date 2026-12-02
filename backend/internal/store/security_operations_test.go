@@ -79,6 +79,56 @@ func (f *operationsFixture) want(t *testing.T, err, target error) {
 }
 func operationsTestDigest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
+func TestOperationsSourceBatchQuotaConcurrency(t *testing.T) {
+	f := newOperationsFixture(t)
+	workspaceID := f.workspace.ID
+	for start := 0; start < 49; start += OperationsSourceBatchLimit {
+		names := make([]string, min(OperationsSourceBatchLimit, 49-start))
+		digests := make([]string, len(names))
+		for i := range names {
+			names[i] = fmt.Sprintf("Fixture endpoint %d", start+i)
+			digests[i] = operationsTestDigest(f.slug + names[i])
+		}
+		_, err := f.repo.CreateSecurityEventSources(f.ctx, workspaceID, f.owner.ID, names, "Fixture", digests)
+		f.must(t, err)
+	}
+	_, err := f.repo.CreateSecurityEventSources(f.ctx, workspaceID, f.viewer.ID, []string{"Batch viewer"}, "Fixture", []string{operationsTestDigest(f.slug + "viewer")})
+	f.want(t, err, ErrForbidden)
+	_, err = f.repo.CreateSecurityEventSources(f.ctx, workspaceID, f.owner.ID, []string{"One too many A", "One too many B"}, "Fixture",
+		[]string{operationsTestDigest(f.slug + "over-a"), operationsTestDigest(f.slug + "over-b")})
+	f.want(t, err, ErrRuntimeLimit)
+	before, err := f.repo.ListOperationsSources(f.ctx, workspaceID, f.owner.ID)
+	f.must(t, err)
+	if len(before) != 49 {
+		t.Fatal("an over-quota batch inserted a partial result")
+	}
+
+	start := make(chan struct{})
+	single, batch := make(chan error, 1), make(chan error, 1)
+	go func() {
+		<-start
+		_, err := f.repo.CreateOperationsSource(f.ctx, workspaceID, f.owner.ID,
+			OperationsSourceInput{Name: "Concurrent single", Kind: "security_events", OwnerTeam: "Fixture"}, operationsTestDigest(f.slug+"single"))
+		single <- err
+	}()
+	go func() {
+		<-start
+		_, err := f.repo.CreateSecurityEventSources(f.ctx, workspaceID, f.contributor.ID, []string{"Concurrent batch"}, "Fixture",
+			[]string{operationsTestDigest(f.slug + "batch")})
+		batch <- err
+	}()
+	close(start)
+	singleErr, batchErr := <-single, <-batch
+	if !(singleErr == nil && errors.Is(batchErr, ErrRuntimeLimit) || errors.Is(singleErr, ErrInvalid) && batchErr == nil) {
+		t.Fatalf("only one writer may claim the remaining slot: single %v, batch %v", singleErr, batchErr)
+	}
+	after, err := f.repo.ListOperationsSources(f.ctx, workspaceID, f.owner.ID)
+	f.must(t, err)
+	if len(after) != 50 {
+		t.Fatalf("expected exactly 50 active sources, got %d", len(after))
+	}
+}
+
 // checkFixtureTimeline prints only synthetic fixture identities and timestamps,
 // so a blocked review shows which causal prerequisite actually failed.
 func checkFixtureTimeline(ctx context.Context, pool *pgxpool.Pool, checkID int64) string {

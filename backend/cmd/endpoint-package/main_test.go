@@ -160,6 +160,84 @@ func TestPackageWhitelistManifestAndStandaloneMatch(t *testing.T) {
 	}
 }
 
+func TestDiscoveryPackageWhitelistAndIndependentManifest(t *testing.T) {
+	f := packageInputs(t)
+	if err := build(f.source, f.binaries, f.output); err != nil {
+		t.Fatal(err)
+	}
+	enterpriseManifestPath := filepath.Join(filepath.Dir(f.output), "windows-enterprise-manifest.json")
+	enterpriseManifest, err := os.ReadFile(enterpriseManifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string][]byte{}
+	for _, name := range []string{
+		"README.md", "ScarletDiscovery.Common.ps1", "Install-ScarletDiscovery.ps1", "Invoke-ScarletDiscovery.ps1",
+		"Show-ScarletDiscovery.ps1", "Install-ScarletDiscovery-Gpo.ps1", "Test-ScarletDiscovery.ps1",
+	} {
+		raw := []byte("synthetic discovery asset: " + name + "\n")
+		if err := os.WriteFile(filepath.Join(f.source, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		expected[name] = raw
+	}
+	for _, name := range []string{"scarlet-endpoint-agent-windows-amd64.exe", "scarlet-endpoint-agent-windows-arm64.exe"} {
+		expected[name] = f.want[name]
+	}
+	if err := os.WriteFile(filepath.Join(f.source, "enrollment.json"), []byte("synthetic private enrollment"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	discoveryZip := filepath.Join(filepath.Dir(f.output), "scarlet-windows-ai-discovery.zip")
+	discoveryManifestPath := filepath.Join(filepath.Dir(f.output), "windows-discovery-manifest.json")
+	if err := buildDiscovery(f.source, f.binaries, discoveryZip); err != nil {
+		t.Fatal(err)
+	}
+	contents := zipContents(t, discoveryZip)
+	if len(contents) != len(expected)+1 {
+		t.Fatal("discovery ZIP did not use its exact public allowlist")
+	}
+	standalone, err := os.ReadFile(discoveryManifestPath)
+	if err != nil || !bytes.Equal(standalone, contents["manifest.json"]) {
+		t.Fatal("discovery manifest differs from the embedded copy", err)
+	}
+	gotEnterpriseManifest, err := os.ReadFile(enterpriseManifestPath)
+	if err != nil || !bytes.Equal(gotEnterpriseManifest, enterpriseManifest) {
+		t.Fatal("discovery build modified the enterprise manifest", err)
+	}
+	var manifest struct {
+		Version                           string  `json:"version"`
+		NativeRuntimeAcceptance           string  `json:"nativeRuntimeAcceptance"`
+		ClipboardSessionRuntimeAcceptance *string `json:"clipboardSessionRuntimeAcceptance"`
+		Files                             []entry `json:"files"`
+	}
+	if err := json.Unmarshal(standalone, &manifest); err != nil ||
+		manifest.Version != "windows-discovery-v1" || manifest.NativeRuntimeAcceptance != "pending" ||
+		manifest.ClipboardSessionRuntimeAcceptance != nil || len(manifest.Files) != len(expected) {
+		t.Fatal("discovery manifest metadata or file set is invalid", err)
+	}
+	for _, file := range manifest.Files {
+		want, exists := expected[file.Path]
+		got := contents[file.Path]
+		sum := sha256.Sum256(got)
+		if !exists || !bytes.Equal(got, want) || file.Bytes != len(got) || file.SHA256 != hex.EncodeToString(sum[:]) {
+			t.Fatal("discovery manifest does not describe the archived public file", file.Path)
+		}
+		delete(expected, file.Path)
+	}
+}
+
+func TestDiscoveryPackageRequiresPublicScripts(t *testing.T) {
+	f := packageInputs(t)
+	if err := buildDiscovery(f.source, f.binaries, f.output); err == nil {
+		t.Fatal("an enterprise-only source directory cannot produce the discovery kit")
+	}
+	for _, path := range []string{f.output, filepath.Join(filepath.Dir(f.output), "windows-discovery-manifest.json")} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("missing scripts published an incomplete discovery output", path, err)
+		}
+	}
+}
+
 func TestPackageRejectsWrongArchitectureMalformedAndOversizeInputs(t *testing.T) {
 	for _, name := range []string{"amd64_contains_arm64", "arm64_contains_amd64", "not_pe", "truncated_pe", "missing_binary", "oversize_binary", "missing_public_asset", "oversize_public_asset", "public_asset_directory"} {
 		t.Run(name, func(t *testing.T) {

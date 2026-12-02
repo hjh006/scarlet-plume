@@ -51,13 +51,17 @@
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /catalog` | 种类、状态、法规与标准版本及范围说明 |
-| `GET /records?kind=&status=&cursor=&limit=50` | 台账分页，返回 `items`、`nextCursor`、`hasMore` |
+| `GET /records?kind=&status=&cursor=&limit=50` | 台账分页，返回 `items`、`nextCursor`、`hasMore`；按活动查询时返回已确认的 `scope` |
 | `POST /records` | 创建草稿，返回完整记录 |
-| `GET /records/{id}` | 内容、冻结证据与依据、期限、历史预览 |
+| `GET /records/{id}` | 内容、冻结证据与依据、期限、历史预览，及当前账号的 `canReview` |
 | `PUT /records/{id}` | 完整内容替换，必须携带原 `revision` |
 | `POST /records/{id}/actions` | `{revision, action, note}`；动作包括 `start`、`submit`、`approve`、`request_changes`、`cancel`、`withdraw` |
 | `GET /records/{id}/history?cursor=&limit=50` | 较早历史分页 |
 
 内容字段为 `kind`、`title`、`owner`、可选 `activityId`、`checkIds`、`evidenceIds`、`regulationIds`、`applicability`、`applicabilityReason`、按种类严格校验的 `details` 和 `receipts`。`receipts` 项为 `{purpose, evidenceId, system?}`，系统或渠道要求逐项精确关联。
+
+详情和保存、办理动作响应中的 `canReview` 表示当前账号可独立复核待审记录。提交复核决定时，服务端重新核对修订、角色和历史贡献者。
+
+从 AI 工作流进入治理办理时，可用 `activityId` 限定当前处理活动。可同时提供 `assetId` 校验资产归属。台账在分页前按活动筛选。详情、内容修订、办理动作和历史沿用同一范围。新建时预填活动并锁定，此范围以外的记录在工作区办理入口查看。
 
 更新时保留原修订，不能用刷新得到的新修订悄悄覆盖旧草稿。`400` 表示字段或引用无效，`403` 表示角色或独立性不满足，`409` 表示状态或修订已变化，`422` 表示完成条件或证据不足。失败后核对提示、最新状态与真实证据，再明确重试；历史读取不会执行源端业务动作。

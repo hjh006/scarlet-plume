@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hjh006/scarlet-plume/backend/internal/store"
+	"github.com/hjh006/scarlet-plume/backend/pkg/governanceops"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -91,6 +92,12 @@ func TestPostgreSQLComplianceReport(t *testing.T) {
 	}
 	activity := activityFor(workspace, owner, "共享事项")
 	otherActivity := activityFor(foreignWorkspace, foreign, "其他工作区的活动")
+	neighborActivity, err := repo.CreateActivity(ctx, workspace.ID, owner.ID, store.ActivityInput{
+		AssetID: activity.AssetID, Name: "同资产其他活动", Kind: "sharing", Purpose: "另一个共享流程", Recipient: "其他接收方",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	template := store.TemplateInput{
 		Key: "test-sharing", Title: "共享模板初版", Kind: "sharing", Items: []store.TemplateItem{{
 			Key: "test", Title: "约定接收范围", RequirementCode: "T01", Applicability: "向供应商共享",
@@ -165,6 +172,33 @@ func TestPostgreSQLComplianceReport(t *testing.T) {
 	addEvidence(verified.ID, "retest", "未授权访问已被拒绝")
 	submit(verified.ID)
 	review(verified.ID, "verified", "独立复核通过")
+	checkDetail, err := repo.CheckDetail(ctx, workspace.ID, owner.ID, verified.ID)
+	if err != nil || len(checkDetail.Evidence) == 0 {
+		t.Fatalf("could not read check evidence: %v", err)
+	}
+	evidenceID := checkDetail.Evidence[0].ID
+	now := time.Now().Add(-time.Hour)
+	saveGovernance := func(ws store.Workspace, actor store.User, target store.Activity, title string, linked bool) store.GovernanceOpsRecord {
+		t.Helper()
+		input := governanceops.Input{
+			Kind: "rights_request", Title: title, Owner: "privacy", ActivityID: target.ID,
+			Applicability: "applicable", ApplicabilityReason: "按处理活动核对请求",
+			Details: governanceops.Details{RequestType: "copy", SubjectRef: strings.Repeat("a", 64), ReceivedAt: &now, IdentityStatus: "pending"},
+		}
+		if linked {
+			input.CheckIDs = []int64{verified.ID}
+			input.EvidenceIDs = []int64{evidenceID}
+			input.Receipts = []governanceops.Receipt{{Purpose: "identity_verification", EvidenceID: evidenceID}}
+		}
+		record, err := repo.SaveGovernanceOps(ctx, ws.ID, actor.ID, 0, input, store.GovernanceOpsScope{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	governance := saveGovernance(workspace, owner, activity, "本活动办理 <测试>", true)
+	saveGovernance(workspace, owner, neighborActivity, "同资产其他办理", false)
+	saveGovernance(foreignWorkspace, foreign, otherActivity, "其他工作区办理", false)
 
 	token, err := sessionToken()
 	if err != nil {
@@ -201,7 +235,7 @@ func TestPostgreSQLComplianceReport(t *testing.T) {
 	}
 	wantCounts := store.ReportCounts{Total: 4, Draft: 1, InReview: 1, NeedsWork: 1, Verified: 1, Templated: 1,
 		Evidence: 5, Remediations: 1, Retests: 1, Reviews: 3}
-	if report.Counts != wantCounts || len(report.Checks) != 4 || report.Scope.ActivityID != 0 {
+	if report.Counts != wantCounts || len(report.Checks) != 4 || report.Scope.ActivityID != 0 || report.GovernanceReferences != nil {
 		t.Fatalf("report counts or scope mismatch: %+v, %+v", report.Counts, report.Scope)
 	}
 	item := report.Checks[0]
@@ -221,6 +255,15 @@ func TestPostgreSQLComplianceReport(t *testing.T) {
 		scoped.Scope.Activity == nil || scoped.Scope.Activity.Recipient != "测试接收方" || scoped.Counts.Total != 1 {
 		t.Fatalf("unexpected scoped export: %+v", scoped)
 	}
+	refs := scoped.GovernanceReferences
+	if refs == nil || len(refs.Items) != 1 || refs.Truncated {
+		t.Fatalf("unexpected governance references: %+v", refs)
+	}
+	ref := refs.Items[0]
+	if ref.ID != governance.ID || ref.Kind != "rights_request" || ref.Title != "本活动办理 <测试>" || ref.Status != "draft" ||
+		ref.Revision != governance.Revision || ref.EvidenceRefs != 1 || ref.ReceiptRefs != 1 {
+		t.Fatalf("unexpected governance reference: %+v", ref)
+	}
 	html := get(path+"/export?format=html"+query, true, 200)
 	if !strings.HasSuffix(html.Header().Get("Content-Disposition"), ".html\"") ||
 		!strings.HasPrefix(html.Header().Get("Content-Type"), "text/html") ||
@@ -228,7 +271,9 @@ func TestPostgreSQLComplianceReport(t *testing.T) {
 		!strings.Contains(html.Body.String(), "&lt;script&gt;") ||
 		strings.Contains(html.Body.String(), "<script>") ||
 		!strings.Contains(html.Body.String(), "共享模板初版") ||
-		strings.Contains(html.Body.String(), "后续模板版本") {
+		strings.Contains(html.Body.String(), "后续模板版本") ||
+		!strings.Contains(html.Body.String(), "本活动办理 &lt;测试&gt;") ||
+		strings.Contains(html.Body.String(), "同资产其他办理") || strings.Contains(html.Body.String(), "其他工作区办理") {
 		t.Fatal("HTML export did not preserve safe rendering or pinned version")
 	}
 

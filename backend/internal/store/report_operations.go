@@ -16,13 +16,28 @@ type ReportOperations struct {
 
 func readReportOperations(ctx context.Context, tx pgx.Tx, workspaceID int64, report *ComplianceReport) error {
 	ids := make([]int64, 0, len(report.Checks))
+	seen := make(map[int64]bool, len(report.Checks))
 	for _, entry := range report.Checks {
 		ids = append(ids, entry.Check.ID)
+		seen[entry.Check.ID] = true
+	}
+	if report.GovernanceReferences != nil {
+		for _, item := range report.GovernanceReferences.Items {
+			for _, check := range item.Checks {
+				if !seen[check.ID] {
+					seen[check.ID] = true
+					ids = append(ids, check.ID)
+				}
+			}
+		}
+	}
+	if len(ids) > ReportCheckLimit {
+		return ErrReportScopeTooLarge
 	}
 	if len(ids) == 0 {
 		return nil
 	}
-	result := ReportOperations{CapturedAt: report.GeneratedAt, Scope: "仅汇总本报告检查关联的处置及每项检查的最新安全信号。处置applied表示执行来源已回执，整体控制效果仍由列明的复测与独立复核判定。统计与回执随报告冻结。", Controls: []ControlAction{}, SecurityEvents: []OperationsSecurityEvent{}}
+	result := ReportOperations{CapturedAt: report.GeneratedAt, Scope: "列示本报告检查及事件报告明确引用的检查所关联的处置与最新安全信号。已执行表示执行来源已回执。控制效果由复测与独立复核判定。", Controls: []ControlAction{}, SecurityEvents: []OperationsSecurityEvent{}}
 	rows, err := tx.Query(ctx, controlActionSelect+" WHERE a.workspace_id=$1 AND a.check_id=ANY($2) ORDER BY a.id DESC LIMIT 201", workspaceID, ids)
 	if err != nil {
 		return err

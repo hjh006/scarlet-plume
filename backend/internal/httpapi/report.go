@@ -98,6 +98,10 @@ var reportLabels = map[string]string{
 	"unmatched_database_target":            "部分数据库目标未匹配到唯一的当前目录资产",
 	"draft":                                "待取证", "in_review": "待复核", "needs_work": "待整改", "verified": "已验证",
 	"observation": "初次取证", "remediation": "整改", "retest": "复测",
+	"rag": "知识检索", "model": "模型调用", "tool": "工具调用", "output": "模型输出",
+	"allow": "放行", "deny": "拒绝", "approval_required": "要求批准",
+	"decision": "策略决策", "prepared": "执行准备", "completed": "执行结束",
+	"succeeded": "来源报告执行成功", "not_attempted": "未发起执行", "blocked_output": "输出已阻止", "unknown": "执行状态未知",
 	"created": "创建检查", "evidence": "登记证据", "submitted": "提交复核", "changes": "要求整改",
 	"postgres_binding": "关联 PostgreSQL 自动证据",
 	"email":            "邮箱", "phone": "电话号码", "national_id": "身份标识", "financial_account": "金融账号",
@@ -125,7 +129,17 @@ var classificationReportLabels = map[string]string{
 
 var reportClock = time.FixedZone("CST", 8*60*60)
 
+var governanceReportLabels = map[string]string{
+	"rights_request": "个人权利请求", "consent": "同意与撤回", "vendor": "委托与供应商",
+	"audit": "审计与评估", "incident": "事件报告", "labeling": "生成内容标识",
+	"draft": "待启动", "in_progress": "办理中", "in_review": "待独立复核", "needs_work": "待补充",
+	"completed": "已完成复核", "withdrawal_pending": "撤回传播中", "withdrawn": "已复核撤回", "cancelled": "已取消",
+}
+
 var complianceHTML = template.Must(template.New("compliance").Funcs(template.FuncMap{
+	"operationRule":            store.OperationsRuleLabel,
+	"operationCheckNote":       store.OperationsCheckNoteLabel,
+	"operationEvidenceSummary": store.OperationsEvidenceSummaryLabel,
 	"label": func(key string) string {
 		if label, ok := reportLabels[key]; ok {
 			return label
@@ -137,6 +151,12 @@ var complianceHTML = template.Must(template.New("compliance").Funcs(template.Fun
 			return "复核通过"
 		}
 		return reportLabels[key]
+	},
+	"governanceLabel": func(key string) string {
+		if label, ok := governanceReportLabels[key]; ok {
+			return label
+		}
+		return key
 	},
 	"classLabel": func(kind, value string) string {
 		if label, ok := classificationReportLabels[kind+"_"+value]; ok {
@@ -212,7 +232,19 @@ header{border-top:5px solid #3357aa;padding:.75rem 0 1.2rem}h1{margin:.25em 0;fo
 </section>
 {{end}}
 {{with .AssessmentReferences}}<section class="panel"><h2>关联活动的专项评估引用</h2><p class="muted wrap">{{.Basis}}</p>{{if .Truncated}}<p>最多列200项引用，请查专项评估完整范围。</p>{{end}}<ul>{{range .Items}}<li class="wrap">评估#{{.ID}} · {{.Title}} · {{.Kind}} · 状态{{.Status}} · 活动#{{.ActivityID}} · 模板#{{.TemplateRevisionID}} · 修订v{{.Revision}} · {{date .UpdatedAt}}{{if or .Stale .ReassessmentPending}} · 已标记需要重评{{end}}</li>{{end}}</ul></section>{{end}}
-{{with .Operations}}<section class="panel"><h2>关联安全运营与处置回执</h2><p class="muted wrap">{{.Scope}}</p><p>归档时点 {{date .CapturedAt}}</p>{{range .Controls}}<article><h3>处置#{{.ID}} · {{label .Kind}} · {{label .Status}}</h3><p>检查{{with .CheckID}}#{{.}}{{end}} · 修订v{{.Revision}} · 申请 {{.Actor}} · 审批 {{.ApprovedBy}} · 到期 {{date .ExpiresAt}}</p><p class="wrap">{{.Spec.Service}} {{.Spec.Method}} {{.Spec.Route}} {{.Spec.Database}} / {{.Spec.Schema}} / {{.Spec.Table}} / {{.Spec.Role}}</p><p class="wrap">{{.Reason}}</p>{{with .Result}}<p>执行回执 {{.Phase}} · {{if .Success}}来源报告成功{{else}}来源报告失败{{end}} · {{label .Code}} · {{date .ObservedAt}}</p>{{end}}{{if .Events}}<ul>{{range .Events}}<li class="wrap">{{label .Action}} · {{.Actor}} · {{date .CreatedAt}} · {{.Note}}</li>{{end}}</ul>{{end}}</article>{{end}}{{if .SecurityEvents}}<h3>每项检查的最新来源安全信号</h3><ul>{{range .SecurityEvents}}<li class="wrap">检查#{{.CheckID}} · 来源 {{.Source}} #{{.SourceID}} · {{.Category}} / {{.Rule}} · {{.Severity}} · {{label .Outcome}} · 计数{{.Count}} / {{.WindowSeconds}}秒 · {{date .ObservedAt}}</li>{{end}}</ul>{{end}}</section>{{end}}
+{{with .GovernanceReferences}}
+<section class="panel">
+  <h2>本活动关联的治理办理</h2>
+  <p class="muted wrap">{{.Basis}}</p>
+  {{if .Truncated}}<p>达到报告展示上限。完整记录可在本活动的治理办理中分页查看。</p>{{end}}
+  <ul>{{range .Items}}
+    <li class="wrap">事项 #{{.ID}} · {{.Title}} · {{governanceLabel .Kind}} · {{governanceLabel .Status}} · 修订 v{{.Revision}} · {{.EvidenceRefs}} 项证据引用 · {{.ReceiptRefs}} 项用途回执引用 · {{date .UpdatedAt}}
+      {{with .Checks}}<ul>{{range .}}<li>关联检查 #{{.ID}} · {{.Code}} · {{label .Status}}</li>{{end}}</ul>{{end}}
+    </li>
+  {{end}}</ul>
+</section>
+{{end}}
+{{with .Operations}}<section class="panel"><h2>关联安全运营与处置回执</h2><p class="muted wrap">{{.Scope}}</p><p>归档时点 {{date .CapturedAt}}</p>{{range .Controls}}<article><h3>处置#{{.ID}} · {{label .Kind}} · {{label .Status}}</h3><p>检查{{with .CheckID}}#{{.}}{{end}} · 修订v{{.Revision}} · 申请 {{.Actor}} · 审批 {{.ApprovedBy}} · 到期 {{date .ExpiresAt}}</p><p class="wrap">{{.Spec.Service}} {{.Spec.Method}} {{.Spec.Route}} {{.Spec.Database}} / {{.Spec.Schema}} / {{.Spec.Table}} / {{.Spec.Role}}</p><p class="wrap">{{.Reason}}</p>{{with .Result}}<p>执行回执 {{.Phase}} · {{if .Success}}来源报告成功{{else}}来源报告失败{{end}} · {{label .Code}} · {{date .ObservedAt}}</p>{{end}}{{if .Events}}<ul>{{range .Events}}<li class="wrap">{{label .Action}} · {{.Actor}} · {{date .CreatedAt}} · {{.Note}}</li>{{end}}</ul>{{end}}</article>{{end}}{{if .SecurityEvents}}<h3>每项检查的最新来源安全信号</h3><ul>{{range .SecurityEvents}}<li class="wrap">检查#{{.CheckID}} · 来源 {{.Source}} #{{.SourceID}} · {{.Category}} / {{operationRule .Rule}} · {{.Severity}} · {{label .Outcome}} · 计数{{.Count}} / {{.WindowSeconds}}秒 · {{date .ObservedAt}}</li>{{end}}</ul>{{end}}</section>{{end}}
 {{with .CatalogDiscovery}}
 <section class="panel"><h2>多源目录与分类证据</h2><p class="muted wrap">{{.Basis}}</p><p>目录表/集合 {{.Tables}} · 字段/路径 {{.Fields}} · 最新规则证据 {{.RuleHits}}{{if .Truncated}} · 达到报告范围上限{{end}}</p>
 <ul>{{range .Sources}}<li>{{.Source}} · {{.Provider}} / {{.System}} · 配置v{{.Revision}}{{with .RunID}} · 运行#{{.}}{{end}} · {{if .Current}}当前有效{{else}}当前未观察、失败、暂停或过期{{end}} · {{optionalDate .ObservedAt}}</li>{{end}}</ul>
@@ -252,7 +284,7 @@ header{border-top:5px solid #3357aa;padding:.75rem 0 1.2rem}h1{margin:.25em 0;fo
 <dt>责任团队</dt><dd>{{.Check.OwnerTeam}}</dd>
 <dt>监管依据</dt><dd class="wrap">{{.Check.Requirement.Code}} · {{.Check.Requirement.Citation}}
 {{.Check.Requirement.SourceURL}}</dd>
-<dt>实际检查范围</dt><dd class="wrap">{{.Check.Note}}</dd>
+<dt>实际检查范围</dt><dd class="wrap">{{operationCheckNote .Check.Note}}</dd>
 <dt>创建时间</dt><dd>{{date .Check.CreatedAt}}</dd>
 <dt>最近更新</dt><dd>{{date .Check.UpdatedAt}}</dd>
 </dl>
@@ -283,11 +315,23 @@ header{border-top:5px solid #3357aa;padding:.75rem 0 1.2rem}h1{margin:.25em 0;fo
 <p class="wrap muted">{{.Scope}}</p>
 {{end}}
 {{with .RuntimeFinding}}<h3>运行时发现 · {{label .Rule}}</h3><p>{{.Service}} · {{.Method}} {{.Route}} · 来源 {{.Source}} #{{.SourceID}}</p>{{with .Detection}}{{template "runtime-detection" .}}{{end}}{{end}}
+{{with .AIRuntimeReceipts}}
+<h3>AI 事件处置与复测</h3>
+<p class="muted">列示检查采用的来源回执。策略结果、执行结果和独立复核各有记录。</p>
+<ul class="records">{{range .}}
+  <li class="wrap">运行回执 #{{.ID}} · 证据 #{{.EvidenceID}} · {{label .EvidenceKind}} · 来源 #{{.SourceID}}<br>
+    {{label .Kind}} · {{label .Stage}} · {{label .Outcome}} · {{label .ExecutionStatus}}<br>
+    应用 {{.ApplicationID}} · 目录 {{.CatalogDigest}}
+    {{if .StoppedGatewayTaskID}}<br>网关任务 {{.StoppedGatewayTaskID}} 已停止 · {{optionalDate .GatewayTaskStoppedAt}}{{end}}
+    {{if .GatewayCredentialID}}<br>网关凭据 #{{.GatewayCredentialID}} 已撤销 · {{optionalDate .GatewayCredentialRevokedAt}}{{end}}
+  </li>
+{{end}}</ul>
+{{end}}
 <h3>证据记录</h3>
 {{if .Evidence}}<ul class="records">{{range .Evidence}}
 <li><strong>{{label .Kind}} · {{.SourceSystem}}</strong><br>
 引用 <span class="wrap">{{.SourceRecord}}</span> · 观察 {{date .ObservedAt}} · {{.RecordedBy}} 于 {{date .CreatedAt}} 登记
-<div class="wrap">{{.Summary}}</div>
+<div class="wrap">{{if eq .SourceSystem "安全事件集成"}}{{operationEvidenceSummary .Summary}}{{else}}{{.Summary}}{{end}}</div>
 {{if .AutomationJobID}}<div class="wrap">自动采集 · 任务 #{{.AutomationJobID}} · 运行 {{.AutomationRunID}}</div>{{end}}
 {{with .Feishu}}<div class="wrap">飞书目标摘要 {{.TargetDigest}} · 快照摘要 {{.SnapshotDigest}} · {{if .MemberPresent}}存在直接授权 {{.Permission}}{{else}}未观察到指定直接授权{{end}}</div>{{end}}
 {{with .Catalog}}{{template "catalog-assessment" .}}{{end}}

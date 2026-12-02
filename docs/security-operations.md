@@ -21,9 +21,11 @@
 
 “API主动验证”采用同一安全事件来源，但另有受限计划、独立审批和客户侧测试清单，见[主动验证说明](api-validation.md)。认证状态、敏感响应及请求模式的被动统计来自[运行时观测](runtime-security.md)，与主动验证分别保留依据。
 
+Linux 主机状态和安全遥测可通过事件桥接进入检查和整改。节点证明、漏洞暴露和签名防护进度位于「AI 安全 → Linux 主机防护」。 [赤翎 Linux 主机防护接入说明](host-protection.md)
+
 ## Wazuh与规范化事件桥接
 
-客户侧程序`backend/cmd/event-bridge`支持`normalized`和`wazuh`输入。`SCARLET_OPERATIONS_TOKEN`由客户侧环境提供；平台地址通过`-url`指定。Wazuh Integrator调用时用`-file`读取授权告警文件，例如在客户环境运行：
+客户侧程序`backend/cmd/event-bridge`可接收`normalized`和`wazuh`输入。`SCARLET_OPERATIONS_TOKEN`由客户侧环境提供；平台地址通过`-url`指定。Wazuh Integrator调用时用`-file`读取授权告警文件，例如在客户环境运行：
 
 ```sh
 scarlet-event-bridge -url 'https://scarlet.example' -format wazuh -file /path/to/approved-alert.json

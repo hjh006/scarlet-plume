@@ -55,11 +55,49 @@ type GovernanceOpsRecord struct {
 	Boundary          string                     `json:"boundary"`
 	EvidenceIssues    []string                   `json:"evidenceIssues"`
 }
-type GovernanceOpsPage struct {
-	Items      []GovernanceOpsRecord `json:"items"`
-	NextCursor int64                 `json:"nextCursor,omitempty"`
-	HasMore    bool                  `json:"hasMore"`
+
+func (record GovernanceOpsRecord) IsIndependentReviewer(actor int64, role string) bool {
+	return (role == "owner" || role == "reviewer") && !slices.Contains(record.Contributors, actor)
 }
+
+type GovernanceOpsPage struct {
+	Items      []GovernanceOpsRecord  `json:"items"`
+	NextCursor int64                  `json:"nextCursor,omitempty"`
+	HasMore    bool                   `json:"hasMore"`
+	Scope      *GovernanceOpsActivity `json:"scope,omitempty"`
+}
+
+type GovernanceOpsScope struct {
+	ActivityID int64
+	AssetID    int64
+}
+
+type GovernanceOpsActivity struct {
+	ActivityReference
+	AssetID   int64  `json:"assetId"`
+	AssetName string `json:"assetName"`
+}
+
+func readGovernanceOpsScope(ctx context.Context, tx pgx.Tx, ws int64, scope GovernanceOpsScope) (*GovernanceOpsActivity, error) {
+	if scope.ActivityID < 0 || scope.AssetID < 0 || (scope.ActivityID == 0 && scope.AssetID != 0) {
+		return nil, ErrInvalid
+	}
+	if scope.ActivityID == 0 {
+		return nil, nil
+	}
+	activity, err := scanActivity(tx.QueryRow(ctx, activitySelect+` WHERE p.workspace_id=$1 AND p.id=$2`, ws, scope.ActivityID))
+	if err != nil {
+		return nil, err
+	}
+	if scope.AssetID != 0 && activity.AssetID != scope.AssetID {
+		return nil, ErrInvalid
+	}
+	return &GovernanceOpsActivity{
+		ActivityReference: ActivityReference{ID: activity.ID, Name: activity.Name, Kind: activity.Kind},
+		AssetID:           activity.AssetID, AssetName: activity.AssetName,
+	}, nil
+}
+
 type GovernanceOpsHistoryPage struct {
 	Items      []GovernanceOpsEvent `json:"items"`
 	NextCursor int64                `json:"nextCursor,omitempty"`
@@ -79,12 +117,15 @@ func scanGovernanceOps(row pgx.Row) (GovernanceOpsRecord, error) {
 	out.EvidenceIssues = governanceOpsEvidenceIssues(out.Input, out.Evidence)
 	return out, storeError(err)
 }
-func readGovernanceOps(ctx context.Context, tx pgx.Tx, ws, id int64, lock bool) (GovernanceOpsRecord, error) {
-	q := governanceOpsSelect + ` WHERE workspace_id=$1 AND id=$2`
+func readGovernanceOps(ctx context.Context, tx pgx.Tx, ws, id int64, lock bool, scope GovernanceOpsScope) (GovernanceOpsRecord, error) {
+	if _, err := readGovernanceOpsScope(ctx, tx, ws, scope); err != nil {
+		return GovernanceOpsRecord{}, err
+	}
+	q := governanceOpsSelect + ` WHERE workspace_id=$1 AND id=$2 AND ($3::bigint=0 OR input->'activityId'=to_jsonb($3::bigint))`
 	if lock {
 		q += ` FOR UPDATE`
 	}
-	return scanGovernanceOps(tx.QueryRow(ctx, q, ws, id))
+	return scanGovernanceOps(tx.QueryRow(ctx, q, ws, id, scope.ActivityID))
 }
 func governanceOpsError(err error) error {
 	switch {
@@ -237,7 +278,7 @@ func appendGovernanceOpsEvent(ctx context.Context, tx pgx.Tx, ws, actor int64, o
 	return err
 }
 
-func (s *Store) SaveGovernanceOps(ctx context.Context, ws, actor, id int64, in governanceops.Input) (GovernanceOpsRecord, error) {
+func (s *Store) SaveGovernanceOps(ctx context.Context, ws, actor, id int64, in governanceops.Input, scope GovernanceOpsScope) (GovernanceOpsRecord, error) {
 	var out GovernanceOpsRecord
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		role, err := checkRole(ctx, tx, ws, actor, true)
@@ -246,6 +287,14 @@ func (s *Store) SaveGovernanceOps(ctx context.Context, ws, actor, id int64, in g
 		}
 		if !checkEditor(role) {
 			return ErrForbidden
+		}
+		if scope.ActivityID != 0 && in.ActivityID != scope.ActivityID {
+			return ErrInvalid
+		}
+		if id == 0 {
+			if _, err := readGovernanceOpsScope(ctx, tx, ws, scope); err != nil {
+				return err
+			}
 		}
 		evidence, err := freezeGovernanceOpsReferences(ctx, tx, ws, in)
 		if err != nil {
@@ -273,7 +322,7 @@ func (s *Store) SaveGovernanceOps(ctx context.Context, ws, actor, id int64, in g
 			}
 			return appendGovernanceOpsEvent(ctx, tx, ws, actor, out, "created", "")
 		}
-		old, err := readGovernanceOps(ctx, tx, ws, id, true)
+		old, err := readGovernanceOps(ctx, tx, ws, id, true, scope)
 		if err != nil {
 			return err
 		}
@@ -315,7 +364,7 @@ func (s *Store) SaveGovernanceOps(ctx context.Context, ws, actor, id int64, in g
 	if err != nil {
 		return out, governanceOpsError(err)
 	}
-	return s.GovernanceOpsRecord(ctx, ws, actor, out.ID)
+	return s.GovernanceOpsRecord(ctx, ws, actor, out.ID, scope)
 }
 func sameConsentGrant(old, in governanceops.Input) bool {
 	a, b := old.Details, in.Details
@@ -336,7 +385,7 @@ func sameConsentGrant(old, in governanceops.Input) bool {
 	return in.Applicability == "applicable" && old.Applicability == in.Applicability
 }
 
-func (s *Store) ActGovernanceOps(ctx context.Context, ws, actor, id int64, a governanceops.Action) (GovernanceOpsRecord, error) {
+func (s *Store) ActGovernanceOps(ctx context.Context, ws, actor, id int64, a governanceops.Action, scope GovernanceOpsScope) (GovernanceOpsRecord, error) {
 	var out GovernanceOpsRecord
 	if !a.Valid() {
 		return out, ErrInvalid
@@ -346,7 +395,7 @@ func (s *Store) ActGovernanceOps(ctx context.Context, ws, actor, id int64, a gov
 		if err != nil {
 			return err
 		}
-		out, err = readGovernanceOps(ctx, tx, ws, id, true)
+		out, err = readGovernanceOps(ctx, tx, ws, id, true, scope)
 		if err != nil {
 			return err
 		}
@@ -355,7 +404,7 @@ func (s *Store) ActGovernanceOps(ctx context.Context, ws, actor, id int64, a gov
 		}
 		review := a.Action == "approve" || a.Action == "request_changes"
 		if review {
-			if (role != "owner" && role != "reviewer") || slices.Contains(out.Contributors, actor) {
+			if !out.IsIndependentReviewer(actor, role) {
 				return ErrForbidden
 			}
 		} else if !checkEditor(role) {
@@ -395,17 +444,17 @@ func (s *Store) ActGovernanceOps(ctx context.Context, ws, actor, id int64, a gov
 	if err != nil {
 		return out, governanceOpsError(err)
 	}
-	return s.GovernanceOpsRecord(ctx, ws, actor, id)
+	return s.GovernanceOpsRecord(ctx, ws, actor, id, scope)
 }
 
-func (s *Store) GovernanceOpsRecord(ctx context.Context, ws, actor, id int64) (GovernanceOpsRecord, error) {
+func (s *Store) GovernanceOpsRecord(ctx context.Context, ws, actor, id int64, scope GovernanceOpsScope) (GovernanceOpsRecord, error) {
 	var out GovernanceOpsRecord
 	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if _, err := checkRole(ctx, tx, ws, actor, false); err != nil {
 			return err
 		}
 		var err error
-		out, err = readGovernanceOps(ctx, tx, ws, id, false)
+		out, err = readGovernanceOps(ctx, tx, ws, id, false, scope)
 		if err != nil {
 			return err
 		}
@@ -421,7 +470,7 @@ func (s *Store) GovernanceOpsRecord(ctx context.Context, ws, actor, id int64) (G
 	return out, storeError(err)
 }
 
-func (s *Store) ListGovernanceOps(ctx context.Context, ws, actor int64, kind, status string, cursor int64, limit int) (GovernanceOpsPage, error) {
+func (s *Store) ListGovernanceOps(ctx context.Context, ws, actor int64, kind, status string, cursor int64, limit int, scope GovernanceOpsScope) (GovernanceOpsPage, error) {
 	out := GovernanceOpsPage{Items: []GovernanceOpsRecord{}}
 	if cursor < 0 || limit < 1 || limit > 100 || (kind != "" && !slices.Contains(governanceops.Kinds, kind)) || (status != "" && !slices.Contains(governanceops.Statuses, status)) {
 		return out, ErrInvalid
@@ -430,7 +479,12 @@ func (s *Store) ListGovernanceOps(ctx context.Context, ws, actor int64, kind, st
 		if _, err := checkRole(ctx, tx, ws, actor, false); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, governanceOpsSelect+` WHERE workspace_id=$1 AND ($2='' OR kind=$2) AND ($3='' OR status=$3) AND ($4::bigint=0 OR id<$4) ORDER BY id DESC LIMIT $5`, ws, kind, status, cursor, limit+1)
+		var err error
+		out.Scope, err = readGovernanceOpsScope(ctx, tx, ws, scope)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, governanceOpsSelect+` WHERE workspace_id=$1 AND ($2='' OR kind=$2) AND ($3='' OR status=$3) AND ($4::bigint=0 OR id<$4) AND ($6::bigint=0 OR input->'activityId'=to_jsonb($6::bigint)) ORDER BY id DESC LIMIT $5`, ws, kind, status, cursor, limit+1, scope.ActivityID)
 		if err != nil {
 			return err
 		}
@@ -479,7 +533,7 @@ func readGovernanceOpsHistory(ctx context.Context, tx pgx.Tx, ws, id, cursor int
 	}
 	return out, nil
 }
-func (s *Store) GovernanceOpsHistory(ctx context.Context, ws, actor, id, cursor int64, limit int) (GovernanceOpsHistoryPage, error) {
+func (s *Store) GovernanceOpsHistory(ctx context.Context, ws, actor, id, cursor int64, limit int, scope GovernanceOpsScope) (GovernanceOpsHistoryPage, error) {
 	var out GovernanceOpsHistoryPage
 	if cursor < 0 || limit < 1 || limit > 100 {
 		return out, ErrInvalid
@@ -488,7 +542,7 @@ func (s *Store) GovernanceOpsHistory(ctx context.Context, ws, actor, id, cursor 
 		if _, err := checkRole(ctx, tx, ws, actor, false); err != nil {
 			return err
 		}
-		if _, err := readGovernanceOps(ctx, tx, ws, id, false); err != nil {
+		if _, err := readGovernanceOps(ctx, tx, ws, id, false, scope); err != nil {
 			return err
 		}
 		var err error

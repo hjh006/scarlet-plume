@@ -21,6 +21,7 @@ import (
 	"github.com/hjh006/scarlet-plume/backend/internal/endpointguard"
 	"github.com/hjh006/scarlet-plume/backend/internal/endpointnative"
 	"github.com/hjh006/scarlet-plume/backend/internal/store"
+	"github.com/hjh006/scarlet-plume/backend/pkg/aiendpointdiscovery"
 	"github.com/hjh006/scarlet-plume/backend/pkg/datasafety"
 )
 
@@ -34,6 +35,10 @@ func run() error {
 	origin := flag.String("url", "", "fixed HTTPS platform origin")
 	local := flag.Bool("local", false, "allow loopback HTTP only")
 	mode := flag.String("mode", "heartbeat", "heartbeat, sync, watch, usb, print, clipboard, replay, session-plan, session-watch, session-replay, session-stop or session-copy")
+	aiDiscovery := flag.Bool("ai-discovery", false, "one-shot inventory of supported AI process names and local Skill markers")
+	aiDiscoveryHome := flag.String("ai-discovery-home", "", "explicit absolute user home for AI Skill discovery")
+	aiDiscoverySummary := flag.Bool("ai-discovery-summary", false, "print local inventory details after the platform accepts the AI discovery report")
+	aiSkillFingerprints := flag.Bool("ai-discovery-skill-fingerprints", false, "include SHA-256 digests of authorized bounded Skill markers")
 	policyID := flag.Int64("policy", 0, "exact approved policy ID")
 	state := flag.String("state-dir", "", "dedicated private journal/outbox directory")
 	op := flag.String("operation-id", "", "unique local operation ID; never reuse for a different action")
@@ -47,6 +52,18 @@ func run() error {
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return errors.New("unexpected endpoint arguments")
+	}
+	if *aiDiscoveryHome != "" && (!*aiDiscovery || !filepath.IsAbs(*aiDiscoveryHome)) {
+		return errors.New("AI discovery home requires -ai-discovery and an absolute path")
+	}
+	if *aiDiscoverySummary && !*aiDiscovery {
+		return errors.New("AI discovery summary requires -ai-discovery")
+	}
+	if *aiSkillFingerprints && !*aiDiscovery {
+		return errors.New("Skill fingerprints require -ai-discovery")
+	}
+	if *aiDiscovery && *mode != "heartbeat" {
+		return errors.New("AI discovery is a separate one-shot operation")
 	}
 	if *mode == "provision" || *mode == "service-install" || *mode == "service-run" || *mode == "service-remove" || strings.HasPrefix(*mode, "native-") {
 		dir, err := enterpriseDirectory()
@@ -74,6 +91,29 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	if *aiDiscovery {
+		collect := aiendpointdiscovery.Collect
+		if *aiSkillFingerprints {
+			collect = aiendpointdiscovery.CollectWithSkillFingerprints
+		}
+		report := collect(*aiDiscoveryHome)
+		report.DeviceRef, report.ObservedAt = c.device, c.now()
+		if err := report.Validate(); err != nil {
+			return err
+		}
+		if err := c.request(ctx, "POST", "/api/v1/endpoint/ai-discovery", report, nil); err != nil {
+			return err
+		}
+		if *aiDiscoverySummary {
+			return json.NewEncoder(os.Stdout).Encode(struct {
+				Tools       []string                        `json:"tools"`
+				Skills      []aiendpointdiscovery.Skill     `json:"skills"`
+				ProcessScan string                          `json:"processScan"`
+				SkillScans  []aiendpointdiscovery.SkillScan `json:"skillScans"`
+			}{report.Tools, report.Skills, report.ProcessScan, report.SkillScans})
+		}
+		return nil
+	}
 	if strings.HasPrefix(*mode, "session-") {
 		binding, err := configureClipboardSession(c)
 		if err != nil {

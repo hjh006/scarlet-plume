@@ -15,6 +15,7 @@ const endpointSessionEventsPath = "/api/v1/endpoint/session-events"
 const endpointReceiptsPath = "/api/v1/endpoint/receipts"
 
 func (s *server) endpointChannelRoutes(mux *http.ServeMux) {
+	s.endpointAIDiscoveryRoutes(mux)
 	const base = "/api/v1/workspaces/{slug}/endpoint"
 	mux.HandleFunc("GET "+base+"/devices", s.workspace(false, s.endpointDevices))
 	mux.HandleFunc("GET "+base+"/policies", s.workspace(false, s.endpointPolicies))

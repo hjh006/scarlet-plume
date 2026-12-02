@@ -49,6 +49,7 @@ func NewWithClassificationAI(st *store.Store, origin string, secure bool, manage
 	mux.HandleFunc("POST /api/v1/session", s.signIn)
 	mux.HandleFunc("DELETE /api/v1/session", s.signOut)
 	mux.HandleFunc("GET /api/v1/workspaces/{slug}/overview", s.workspace(false, s.overview))
+	mux.HandleFunc("GET /api/v1/workspaces/{slug}/security-overview", s.workspace(false, s.securityOverview))
 	mux.HandleFunc("GET /api/v1/workspaces/{slug}/assets", s.workspace(false, s.listAssets))
 	mux.HandleFunc("POST /api/v1/workspaces/{slug}/assets", s.workspace(true, s.createAsset))
 	mux.HandleFunc("GET /api/v1/workspaces/{slug}/integrations", s.workspace(false, s.listIntegrations))
@@ -94,7 +95,7 @@ func NewWithClassificationAI(st *store.Store, origin string, secure bool, manage
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead &&
-			r.Header.Get("Origin") != s.origin && !strings.HasPrefix(r.URL.Path, "/scim/v2/") && !gatewayMachineOriginExempt(r) && !gatewayWorkloadTokenOriginExempt(r) && !gatewayTaskLeaseRenewalOriginExempt(r) && !agentKubernetesOriginExempt(r) && !(r.Method == http.MethodPost && (r.URL.Path == aiSecurityRuntimePath || r.URL.Path == applicationObservationsPath || r.URL.Path == automationRunPath || r.URL.Path == gatewayRuntimePath || r.URL.Path == otlpRuntimePath || r.URL.Path == CatalogDiscoveryClaimPath || r.URL.Path == CatalogDiscoveryRunPath || r.URL.Path == securityEventsPath || r.URL.Path == runtimeControlReceiptsPath || r.URL.Path == postgresControlClaimPath || r.URL.Path == postgresControlReceiptsPath || r.URL.Path == apiValidationClaimPath || r.URL.Path == apiValidationResultPath || r.URL.Path == classificationDeliveryClaimPath || r.URL.Path == classificationDeliveryReceiptPath || r.URL.Path == CryptoTransformPath || r.URL.Path == endpointHeartbeatPath || r.URL.Path == endpointReceiptsPath || r.URL.Path == endpointSessionEventsPath)) {
+			r.Header.Get("Origin") != s.origin && !strings.HasPrefix(r.URL.Path, "/scim/v2/") && !gatewayMachineOriginExempt(r) && !gatewayWorkloadTokenOriginExempt(r) && !gatewayTaskLeaseRenewalOriginExempt(r) && !agentKubernetesOriginExempt(r) && !(r.Method == http.MethodPost && (r.URL.Path == aiSecurityRuntimePath || r.URL.Path == applicationObservationsPath || r.URL.Path == automationRunPath || r.URL.Path == gatewayRuntimePath || r.URL.Path == otlpRuntimePath || r.URL.Path == CatalogDiscoveryClaimPath || r.URL.Path == CatalogDiscoveryRunPath || r.URL.Path == securityEventsPath || r.URL.Path == hostProtectionSnapshotsPath || r.URL.Path == legacyHostProtectionSnapshotsPath || r.URL.Path == runtimeControlReceiptsPath || r.URL.Path == postgresControlClaimPath || r.URL.Path == postgresControlReceiptsPath || r.URL.Path == apiValidationClaimPath || r.URL.Path == apiValidationResultPath || r.URL.Path == classificationDeliveryClaimPath || r.URL.Path == classificationDeliveryReceiptPath || r.URL.Path == CryptoTransformPath || r.URL.Path == endpointHeartbeatPath || r.URL.Path == endpointReceiptsPath || r.URL.Path == endpointSessionEventsPath || r.URL.Path == endpointAIDiscoveryPath)) {
 			fail(w, http.StatusForbidden, "请求来源不受信任。")
 			return
 		}

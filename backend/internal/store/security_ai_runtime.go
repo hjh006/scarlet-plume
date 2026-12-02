@@ -49,6 +49,24 @@ type AISecurityRuntimeEvent struct {
 	RuntimeCompatibility string                 `json:"runtimeCompatibility"`
 	Record               aisecurity.AuditRecord `json:"record"`
 }
+
+func scanAISecurityRuntimeEvent(row pgx.Row) (AISecurityRuntimeEvent, error) {
+	var event AISecurityRuntimeEvent
+	if err := row.Scan(&event.ID, &event.SourceID, &event.EventID, &event.Record, &event.ReceivedAt, &event.Current); err != nil {
+		return event, storeError(err)
+	}
+	event.ApplicationID = event.Record.Decision.ApplicationID
+	event.CatalogDigest = event.Record.Decision.CatalogDigest
+	event.RequestDigest = event.Record.Decision.RequestDigest
+	event.Kind = event.Record.Decision.Kind
+	event.Outcome = event.Record.Decision.Outcome
+	event.ExecutionStatus = event.Record.Execution.Outcome
+	event.OccurredAt = event.Record.ObservedAt
+	event.Stage = event.Record.Stage
+	event.RuntimeCompatibility = aiRuntimeCompatibility(event.Record)
+	return event, nil
+}
+
 type AISecurityRuntimeEvidence struct {
 	HasMore    bool                       `json:"hasMore"`
 	NextCursor string                     `json:"nextCursor"`
@@ -171,18 +189,27 @@ func (s *Store) AISecurityRuntimeEvidence(ctx context.Context, ws, actor int64) 
 }
 
 type AISecurityRuntimeEvidenceQuery struct {
-	Before   string
-	Limit    int
-	SourceID int64
-	Kind     string
-	Outcome  string
+	Before        string
+	Limit         int
+	SourceID      int64
+	Kind          string
+	Outcome       string
+	ApplicationID string
+	CatalogDigest string
 }
 
 func (s *Store) AISecurityRuntimeEvidencePage(ctx context.Context, ws, actor int64, q AISecurityRuntimeEvidenceQuery) (AISecurityRuntimeEvidence, error) {
 	if q.Limit < 1 || q.Limit > 200 || q.SourceID < 0 || q.Kind != "" && !slices.Contains([]string{"rag", "model", "tool", "output"}, q.Kind) || q.Outcome != "" && !slices.Contains([]string{"allow", "deny", "approval_required", "unknown"}, q.Outcome) {
 		return AISecurityRuntimeEvidence{}, ErrInvalid
 	}
+	if (q.ApplicationID != "" && !gatewayRuntimeID.MatchString(q.ApplicationID)) ||
+		(q.CatalogDigest != "" && (q.ApplicationID == "" || !securityHex(q.CatalogDigest, 64))) {
+		return AISecurityRuntimeEvidence{}, ErrInvalid
+	}
 	scope := aiOperationsScope("runtime-evidence", ws, q.SourceID, q.Kind, q.Outcome)
+	if q.ApplicationID != "" {
+		scope = aiOperationsScope("runtime-evidence", ws, q.SourceID, q.Kind, q.Outcome, q.ApplicationID, q.CatalogDigest)
+	}
 	before, cursorErr := aiOperationsBefore(q.Before, scope)
 	if cursorErr != nil {
 		return AISecurityRuntimeEvidence{}, cursorErr
@@ -194,14 +221,25 @@ func (s *Store) AISecurityRuntimeEvidencePage(ctx context.Context, ws, actor int
 		}
 		if q.SourceID > 0 {
 			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM plume.ai_security_runtime_sources WHERE workspace_id=$1 AND id=$2)`, ws, q.SourceID).Scan(&exists); err != nil {
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS(SELECT 1 FROM plume.ai_security_runtime_sources
+					WHERE workspace_id=$1 AND ($2::text='' OR application_id=$2)
+					AND ($3::text='' OR catalog_digest=$3) AND id=$4)
+			`, ws, q.ApplicationID, q.CatalogDigest, q.SourceID).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
 				return ErrNotFound
 			}
 		}
-		rows, err := tx.Query(ctx, `SELECT s.id,s.name,s.application_id,s.catalog_digest,s.token_version,s.created_at,s.revoked_at,s.last_seen,s.receipt_count,COALESCE(s.revoked_at IS NULL AND c.published_digest=s.catalog_digest AND EXISTS(SELECT 1 FROM plume.memberships m WHERE m.workspace_id=s.workspace_id AND m.user_id=s.created_by AND m.role='owner'),false) FROM plume.ai_security_runtime_sources s LEFT JOIN plume.ai_security_configurations c ON c.workspace_id=s.workspace_id WHERE s.workspace_id=$1 ORDER BY (s.revoked_at IS NULL) DESC,s.id DESC LIMIT 100`, ws)
+		rows, err := tx.Query(ctx, `
+			SELECT s.id,s.name,s.application_id,s.catalog_digest,s.token_version,s.created_at,s.revoked_at,s.last_seen,s.receipt_count,
+				COALESCE(s.revoked_at IS NULL AND c.published_digest=s.catalog_digest AND EXISTS(
+					SELECT 1 FROM plume.memberships m WHERE m.workspace_id=s.workspace_id AND m.user_id=s.created_by AND m.role='owner'),false)
+			FROM plume.ai_security_runtime_sources s LEFT JOIN plume.ai_security_configurations c ON c.workspace_id=s.workspace_id
+			WHERE s.workspace_id=$1 AND ($2::text='' OR s.application_id=$2) AND ($3::text='' OR s.catalog_digest=$3)
+			ORDER BY (s.revoked_at IS NULL) DESC,s.id DESC LIMIT 100
+		`, ws, q.ApplicationID, q.CatalogDigest)
 		if err != nil {
 			return err
 		}
@@ -218,25 +256,26 @@ func (s *Store) AISecurityRuntimeEvidencePage(ctx context.Context, ws, actor int
 		if err != nil {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT e.id,s.id,e.event_id,e.record,e.received_at,COALESCE(s.revoked_at IS NULL AND c.published_digest=s.catalog_digest AND EXISTS(SELECT 1 FROM plume.memberships m WHERE m.workspace_id=s.workspace_id AND m.user_id=s.created_by AND m.role='owner'),false) FROM plume.ai_security_runtime_events e JOIN plume.ai_security_runtime_sources s ON s.id=e.source_id LEFT JOIN plume.ai_security_configurations c ON c.workspace_id=s.workspace_id WHERE s.workspace_id=$1 AND ($2::bigint=0 OR e.id<$2) AND ($3::bigint=0 OR s.id=$3) AND ($4::text='' OR e.record->'decision'->>'kind'=$4) AND ($5::text='' OR e.record->'decision'->>'outcome'=$5) ORDER BY e.id DESC LIMIT $6`, ws, before, q.SourceID, q.Kind, q.Outcome, q.Limit+1)
+		rows, err = tx.Query(ctx, `
+			SELECT e.id,s.id,e.event_id,e.record,e.received_at,
+				COALESCE(s.revoked_at IS NULL AND c.published_digest=s.catalog_digest AND EXISTS(
+					SELECT 1 FROM plume.memberships m WHERE m.workspace_id=s.workspace_id AND m.user_id=s.created_by AND m.role='owner'),false)
+			FROM plume.ai_security_runtime_events e JOIN plume.ai_security_runtime_sources s ON s.id=e.source_id
+			LEFT JOIN plume.ai_security_configurations c ON c.workspace_id=s.workspace_id
+			WHERE s.workspace_id=$1 AND ($2::text='' OR s.application_id=$2) AND ($3::text='' OR s.catalog_digest=$3)
+				AND ($4::bigint=0 OR e.id<$4) AND ($5::bigint=0 OR s.id=$5)
+				AND ($6::text='' OR e.record->'decision'->>'kind'=$6) AND ($7::text='' OR e.record->'decision'->>'outcome'=$7)
+			ORDER BY e.id DESC LIMIT $8
+		`, ws, q.ApplicationID, q.CatalogDigest, before, q.SourceID, q.Kind, q.Outcome, q.Limit+1)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var e AISecurityRuntimeEvent
-			if err = rows.Scan(&e.ID, &e.SourceID, &e.EventID, &e.Record, &e.ReceivedAt, &e.Current); err != nil {
+			e, err := scanAISecurityRuntimeEvent(rows)
+			if err != nil {
 				rows.Close()
 				return err
 			}
-			e.ApplicationID = e.Record.Decision.ApplicationID
-			e.CatalogDigest = e.Record.Decision.CatalogDigest
-			e.RequestDigest = e.Record.Decision.RequestDigest
-			e.Kind = e.Record.Decision.Kind
-			e.Outcome = e.Record.Decision.Outcome
-			e.ExecutionStatus = e.Record.Execution.Outcome
-			e.OccurredAt = e.Record.ObservedAt
-			e.Stage = e.Record.Stage
-			e.RuntimeCompatibility = aiRuntimeCompatibility(e.Record)
 			if len(out.Events) == q.Limit {
 				out.HasMore = true
 				break

@@ -21,6 +21,7 @@ func (s *server) securityOperationsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/overview", s.workspace(false, s.operationsOverview))
 	mux.HandleFunc("GET "+base+"/sources", s.workspace(false, s.operationsSources))
 	mux.HandleFunc("POST "+base+"/sources", s.workspace(true, s.createOperationsSource))
+	mux.HandleFunc("POST "+base+"/sources/batch", s.workspace(true, s.createSecurityEventSources))
 	mux.HandleFunc("DELETE "+base+"/sources/{source}", s.workspace(true, s.revokeOperationsSource))
 	mux.HandleFunc("GET "+base+"/events", s.workspace(false, s.operationsEvents))
 	mux.HandleFunc("GET "+base+"/controls", s.workspace(false, s.controlActions))
@@ -30,6 +31,12 @@ func (s *server) securityOperationsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+base+"/controls/{control}/approve", s.workspace(false, s.approveControlAction))
 	mux.HandleFunc("POST "+base+"/controls/{control}/rollback", s.workspace(true, s.rollbackControlAction))
 	mux.HandleFunc("POST "+securityEventsPath, s.operationsExternal("security_events", s.receiveSecurityEvent))
+	receiveHostSnapshot := s.operationsExternal("security_events", s.receiveHostProtectionSnapshot)
+	listHostNodes := s.workspace(false, s.hostProtectionNodes)
+	mux.HandleFunc("POST "+hostProtectionSnapshotsPath, receiveHostSnapshot)
+	mux.HandleFunc("POST "+legacyHostProtectionSnapshotsPath, receiveHostSnapshot)
+	mux.HandleFunc("GET "+base+hostProtectionNodesPath, listHostNodes)
+	mux.HandleFunc("GET "+base+legacyHostProtectionNodesPath, listHostNodes)
 	mux.HandleFunc("GET "+runtimeControlsPath, s.operationsExternal("gateway", s.runtimeControlCommands))
 	mux.HandleFunc("POST "+runtimeControlReceiptsPath, s.operationsExternal("gateway", s.runtimeControlReceipt))
 	mux.HandleFunc("POST "+postgresControlClaimPath, s.operationsExternal("postgres_control", s.claimPostgresControl))
@@ -105,6 +112,56 @@ func (s *server) createOperationsSource(w http.ResponseWriter, r *http.Request, 
 	}
 	respond(w, 201, map[string]any{"source": source, "token": token})
 }
+
+func (s *server) createSecurityEventSources(w http.ResponseWriter, r *http.Request, user store.User, ws store.Workspace) {
+	if ws.Role != "owner" {
+		operationsFailure(w, store.ErrForbidden)
+		return
+	}
+	var input struct {
+		Names     []string `json:"names"`
+		OwnerTeam string   `json:"ownerTeam"`
+	}
+	if !readJSONLimit(w, r, &input, operationsBodyLimit) {
+		return
+	}
+	if len(input.Names) == 0 || len(input.Names) > store.OperationsSourceBatchLimit {
+		fail(w, http.StatusBadRequest, "请提交 1 至 20 个安全事件来源名称。")
+		return
+	}
+	type issuedSource struct {
+		Source store.OperationsSource `json:"source"`
+		Token  string                 `json:"token"`
+	}
+	items := make([]issuedSource, len(input.Names))
+	digests := make([]string, len(input.Names))
+	for i := range input.Names {
+		random, err := sessionToken()
+		if err != nil {
+			storeFailure(w, err)
+			return
+		}
+		items[i].Token = runtimeTokenPrefix + random
+		digests[i] = sessionHash(items[i].Token)
+	}
+	sources, err := s.store.CreateSecurityEventSources(r.Context(), ws.ID, user.ID, input.Names, input.OwnerTeam, digests)
+	switch {
+	case errors.Is(err, store.ErrInvalid):
+		fail(w, http.StatusBadRequest, "来源名称和责任团队必填，限 80 个字符，且批次内名称不能重复。")
+		return
+	case errors.Is(err, store.ErrConflict):
+		fail(w, http.StatusConflict, "存在同名的有效安全事件来源，未创建本批来源。")
+		return
+	case err != nil:
+		operationsFailure(w, err)
+		return
+	}
+	for i, source := range sources {
+		items[i].Source = source
+	}
+	respond(w, http.StatusCreated, map[string]any{"items": items})
+}
+
 func (s *server) revokeOperationsSource(w http.ResponseWriter, r *http.Request, user store.User, ws store.Workspace) {
 	id, ok := operationPathID(w, r, "source")
 	if !ok {

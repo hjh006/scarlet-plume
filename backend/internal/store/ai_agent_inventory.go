@@ -205,7 +205,7 @@ func (s *Store) AIAgentInventory(ctx context.Context, ws, actor int64, applicati
 		if err != nil {
 			return err
 		}
-		coverage, err := readAgentApplicationCoverage(ctx, tx, ws, digest, out.CheckedAt)
+		_, coverage, err := readAIPublishedCoverage(ctx, tx, ws, out.CheckedAt)
 		if err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ func (s *Store) AIAgentInventory(ctx context.Context, ws, actor int64, applicati
 				item.HasCurrentGateway = app.Enabled && ok
 				item.RequireTask = item.RequireTask || item.HasCurrentGateway && link.RequireTask
 			}
-			if c, observed := coverage[app.ID]; app.Enabled && observed {
+			if c := coverage[app.ID]; app.Enabled && c != nil {
 				item.Coverage = "unverified"
 				item.LastReportAt = c.LastReportAt
 				if c.ExecutionReceipt {
@@ -250,43 +250,6 @@ func (s *Store) AIAgentInventory(ctx context.Context, ws, actor int64, applicati
 		return err
 	})
 	return out, storeError(err)
-}
-
-type agentApplicationCoverage struct {
-	LastReportAt     *time.Time
-	RecentReport     bool
-	ExecutionReceipt bool
-}
-
-func readAgentApplicationCoverage(ctx context.Context, tx pgx.Tx, ws int64, digest string, now time.Time) (map[string]agentApplicationCoverage, error) {
-	rows, err := tx.Query(ctx, `
-		WITH sources AS (
-			SELECT s.id,s.application_id,s.last_seen,COALESCE(s.last_seen BETWEEN $3 AND $4,false) AS recent
-			FROM plume.ai_security_runtime_sources s
-			WHERE s.workspace_id=$1 AND s.catalog_digest=$2 AND s.revoked_at IS NULL
-				AND EXISTS (SELECT 1 FROM plume.memberships m
-					WHERE m.workspace_id=s.workspace_id AND m.user_id=s.created_by AND m.role='owner')
-		)
-		SELECT s.application_id,max(s.last_seen),bool_or(s.recent),bool_or(s.recent AND EXISTS (
-			SELECT 1 FROM plume.ai_security_runtime_events e WHERE e.source_id=s.id AND e.received_at BETWEEN $3 AND $4
-				AND e.record->>'stage'='completed' AND e.record#>'{execution,attempted}'='true'::jsonb
-				AND e.record#>>'{execution,outcome}' IN ('succeeded','failed','unknown','blocked_output')
-		))
-		FROM sources s GROUP BY s.application_id`, ws, digest, now.Add(-agentInventoryFreshness), now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]agentApplicationCoverage{}
-	for rows.Next() {
-		var app string
-		var coverage agentApplicationCoverage
-		if err := rows.Scan(&app, &coverage.LastReportAt, &coverage.RecentReport, &coverage.ExecutionReceipt); err != nil {
-			return nil, err
-		}
-		out[app] = coverage
-	}
-	return out, rows.Err()
 }
 
 func aiAgentInventorySources(ctx context.Context, tx pgx.Tx, ws int64, now time.Time) ([]AIAgentInventorySource, error) {

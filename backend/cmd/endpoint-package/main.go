@@ -26,13 +26,27 @@ func main() {
 	source := flag.String("source", "", "explicit public kit directory")
 	binaries := flag.String("binaries", "", "explicit compiled binary directory")
 	out := flag.String("out", "", "deployment zip output")
+	discovery := flag.Bool("discovery", false, "build the Windows AI discovery kit")
 	flag.Parse()
-	if flag.NArg() != 0 || build(*source, *binaries, *out) != nil {
+	pack := build
+	if *discovery {
+		pack = buildDiscovery
+	}
+	if flag.NArg() != 0 || pack(*source, *binaries, *out) != nil {
 		fmt.Fprintln(os.Stderr, "deployment package build failed; check explicit public sources and Windows binaries")
 		os.Exit(1)
 	}
 }
+
 func build(source, binaries, out string) error {
+	return buildWindowsKit(source, binaries, out, false)
+}
+
+func buildDiscovery(source, binaries, out string) error {
+	return buildWindowsKit(source, binaries, out, true)
+}
+
+func buildWindowsKit(source, binaries, out string, discovery bool) error {
 	if source == "" || binaries == "" || out == "" {
 		return errors.New("explicit package directories and output are required")
 	}
@@ -43,7 +57,21 @@ func build(source, binaries, out string) error {
 			return errors.New("package directory must be a real directory")
 		}
 	}
-	manifestPath := filepath.Join(filepath.Dir(out), "windows-enterprise-manifest.json")
+	assets := []string{"README.md", "config.example.json", "Install-ScarletEndpoint.ps1", "Remove-ScarletEndpoint.ps1", "Test-ScarletDeployment.ps1", "functional-checklist.csv", "clipboard-config.example.json", "ScarletClipboard.Common.ps1", "Install-ScarletClipboardSession.ps1", "Start-ScarletClipboardSession.ps1", "Remove-ScarletClipboardSession.ps1", "Test-ScarletClipboardSession.ps1", "Invoke-ScarletClipboardText.ps1", "clipboard-functional-checklist.csv"}
+	manifestName := "windows-enterprise-manifest.json"
+	manifest := struct {
+		Version                           string  `json:"version"`
+		NativeRuntimeAcceptance           string  `json:"nativeRuntimeAcceptance"`
+		ClipboardSessionRuntimeAcceptance string  `json:"clipboardSessionRuntimeAcceptance,omitempty"`
+		Files                             []entry `json:"files"`
+	}{Version: "windows-enterprise-v2", NativeRuntimeAcceptance: "pending", ClipboardSessionRuntimeAcceptance: "pending"}
+	if discovery {
+		assets = []string{"README.md", "ScarletDiscovery.Common.ps1", "Install-ScarletDiscovery.ps1", "Invoke-ScarletDiscovery.ps1", "Show-ScarletDiscovery.ps1", "Install-ScarletDiscovery-Gpo.ps1", "Test-ScarletDiscovery.ps1"}
+		manifestName = "windows-discovery-manifest.json"
+		manifest.Version = "windows-discovery-v1"
+		manifest.ClipboardSessionRuntimeAcceptance = ""
+	}
+	manifestPath := filepath.Join(filepath.Dir(out), manifestName)
 	if out == manifestPath {
 		return errors.New("package and manifest outputs must be distinct")
 	}
@@ -52,14 +80,7 @@ func build(source, binaries, out string) error {
 			return err
 		}
 	}
-	assets := []string{"README.md", "config.example.json", "Install-ScarletEndpoint.ps1", "Remove-ScarletEndpoint.ps1", "Test-ScarletDeployment.ps1", "functional-checklist.csv", "clipboard-config.example.json", "ScarletClipboard.Common.ps1", "Install-ScarletClipboardSession.ps1", "Start-ScarletClipboardSession.ps1", "Remove-ScarletClipboardSession.ps1", "Test-ScarletClipboardSession.ps1", "Invoke-ScarletClipboardText.ps1", "clipboard-functional-checklist.csv"}
 	content := map[string][]byte{}
-	manifest := struct {
-		Version                           string  `json:"version"`
-		NativeRuntimeAcceptance           string  `json:"nativeRuntimeAcceptance"`
-		ClipboardSessionRuntimeAcceptance string  `json:"clipboardSessionRuntimeAcceptance"`
-		Files                             []entry `json:"files"`
-	}{Version: "windows-enterprise-v2", NativeRuntimeAcceptance: "pending", ClipboardSessionRuntimeAcceptance: "pending"}
 	add := func(base, name string, limit int64) error {
 		path := filepath.Join(base, name)
 		info, err := os.Lstat(path)

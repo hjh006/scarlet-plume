@@ -6,6 +6,7 @@ import (
 
 	"github.com/hjh006/scarlet-plume/backend/internal/collector"
 	"github.com/hjh006/scarlet-plume/backend/internal/runtimesecurity"
+	"github.com/hjh006/scarlet-plume/backend/pkg/governanceops"
 )
 
 func operationsPostgresFixture(t *testing.T, f *operationsFixture) (AutomationJob, ManagedPostgresInput, Asset, Check) {
@@ -117,6 +118,31 @@ func TestControlActionsIndependentApprovalScopedReceiptsAndPostgresTTL(t *testin
 	}
 	_, err = repo.ComplianceReport(ctx, ws.ID, f.viewer.ID, 0)
 	f.must(t, err)
+	activity, err := repo.CreateActivity(ctx, ws.ID, f.owner.ID, ActivityInput{
+		AssetID: asset.ID, Kind: "ai", Name: "Synthetic AI workflow", Purpose: "Check the incident control scope",
+	})
+	f.must(t, err)
+	report, err := repo.ComplianceReport(ctx, ws.ID, f.viewer.ID, activity.ID)
+	f.must(t, err)
+	if report.Operations != nil {
+		t.Fatal("same asset alone must not add controls to the activity report")
+	}
+	detected := time.Now().UTC()
+	incident, err := repo.SaveGovernanceOps(ctx, ws.ID, f.owner.ID, 0, governanceops.Input{
+		Kind: "incident", Title: "Access control review", Owner: "Security", ActivityID: activity.ID, CheckIDs: []int64{check.ID},
+		Applicability: "unknown", ApplicabilityReason: "Review needed",
+		Details: governanceops.Details{Level: "unknown", OperatorType: "other", DetectedAt: &detected},
+	}, GovernanceOpsScope{ActivityID: activity.ID, AssetID: asset.ID})
+	f.must(t, err)
+	report, err = repo.ComplianceReport(ctx, ws.ID, f.viewer.ID, activity.ID)
+	f.must(t, err)
+	if report.Operations == nil || len(report.Operations.Controls) != 1 || report.Operations.Controls[0].ID != action.ID ||
+		report.Operations.Controls[0].Result == nil || !report.Operations.Controls[0].Result.Success ||
+		report.GovernanceReferences == nil || len(report.GovernanceReferences.Items) != 1 || report.GovernanceReferences.Items[0].ID != incident.ID ||
+		len(report.GovernanceReferences.Items[0].Checks) != 1 || report.GovernanceReferences.Items[0].Checks[0].ID != check.ID ||
+		len(report.Checks) != 0 {
+		t.Fatalf("AI report failed to adopt the explicit incident check and its execution result: %+v", report)
+	}
 	f.want(t, repo.ReviewCheck(ctx, ws.ID, f.reviewer.ID, check.ID, readonly.ReviewRevision, "verified", "Missing post-execution source scan"), ErrEvidenceRequired)
 	f.must(t, repo.ReviewCheck(ctx, ws.ID, f.reviewer.ID, check.ID, readonly.ReviewRevision, "changes", "Collect fresh source evidence"))
 	_, err = f.pool.Exec(ctx, `UPDATE plume.control_actions SET expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1`, action.ID)

@@ -114,11 +114,50 @@ func TestSecurityOperationsHTTPBoundariesAndSourceCredentials(t *testing.T) {
 	if bytes.Contains(listed.Body.Bytes(), []byte(issued.Token)) || bytes.Contains(listed.Body.Bytes(), []byte(sessionHash(issued.Token))) {
 		t.Fatal("list leaked source credential or digest")
 	}
+	batchPath := base + "/sources/batch"
+	batch := `{"names":["  Endpoint A  ","Endpoint B"],"ownerTeam":" Endpoint team "}`
+	call("POST", batchPath, owner, "", batch, "https://untrusted.invalid", 403)
+	call("POST", batchPath, reviewer, "", batch, "https://example.invalid", 403)
+	call("POST", batchPath, viewer, "", batch, "https://example.invalid", 403)
+	call("POST", batchPath, foreign, "", batch, "https://example.invalid", 404)
+	call("POST", batchPath, owner, "", `{"names":[],"ownerTeam":"Endpoint team"}`, "https://example.invalid", 400)
+	call("POST", batchPath, owner, "", `{"names":["Endpoint X"," Endpoint X "],"ownerTeam":"Endpoint team"}`, "https://example.invalid", 400)
+	call("POST", batchPath, owner, "", `{"names":["Endpoint X"," "],"ownerTeam":"Endpoint team"}`, "https://example.invalid", 400)
+	call("POST", batchPath, owner, "", `{"names":["Uncommitted Endpoint","Authorized SIEM"],"ownerTeam":"Endpoint team"}`, "https://example.invalid", 409)
+	var issuedBatch struct {
+		Items []struct {
+			Source store.OperationsSource `json:"source"`
+			Token  string                 `json:"token"`
+		} `json:"items"`
+	}
+	must(json.Unmarshal(call("POST", batchPath, owner, "", batch, "https://example.invalid", 201).Body.Bytes(), &issuedBatch))
+	if len(issuedBatch.Items) != 2 || issuedBatch.Items[0].Token == issuedBatch.Items[1].Token {
+		t.Fatal("batch must return two distinct credentials")
+	}
+	listed = call("GET", base+"/sources", viewer, "", "", "", 200)
+	audit := call("GET", "/api/v1/workspaces/"+slug+"/audit/actions", owner, "", "", "", 200)
+	for i, name := range []string{"Endpoint A", "Endpoint B"} {
+		item := issuedBatch.Items[i]
+		if item.Source.ID == 0 || item.Source.Name != name || item.Source.OwnerTeam != "Endpoint team" ||
+			item.Source.Kind != "security_events" || runtimeDigest("Bearer "+item.Token) == "" {
+			t.Fatal("batch response lost credentials, normalization or request order")
+		}
+		for _, exported := range []*httptest.ResponseRecorder{listed, audit} {
+			if bytes.Contains(exported.Body.Bytes(), []byte(item.Token)) || bytes.Contains(exported.Body.Bytes(), []byte(sessionHash(item.Token))) {
+				t.Fatal("read response leaked a batch credential or digest")
+			}
+		}
+		// A malformed body reaches payload validation only after source authentication.
+		call("POST", securityEventsPath, "", item.Token, `{"raw":"private-raw-request"}`, "", 400)
+	}
+	if bytes.Contains(listed.Body.Bytes(), []byte("Uncommitted Endpoint")) {
+		t.Fatal("collision should roll back previous inserts in the batch")
+	}
 	call("POST", securityEventsPath, "", "", "{", "", 401)
 	call("POST", securityEventsPath, "", runtimeTokenPrefix+strings.Repeat("A", 43), "{", "", 401)
 	call("POST", securityEventsPath, "", issued.Token, `{"raw":"private-raw-request"}`, "", 400)
 	call("POST", securityEventsPath, "", issued.Token, `{"eventId":"`+strings.Repeat("x", 17000)+`"}`, "", 413)
-	input := store.SecurityEventInput{Outcome: "observed", EventID: "event-1", ObservedAt: time.Now().UTC(), Category: "config", Rule: "fixture.configuration", Severity: "high", Count: 1, WindowSeconds: 60}
+	input := store.SecurityEventInput{Outcome: "observed", EventID: "event-1", ObservedAt: time.Now().UTC(), Category: "config", Rule: "shirudo:status:tampered", Severity: "high", Count: 1, WindowSeconds: 60}
 	raw, _ := json.Marshal(input)
 	var received struct {
 		Event    store.OperationsSecurityEvent `json:"event"`
@@ -127,6 +166,13 @@ func TestSecurityOperationsHTTPBoundariesAndSourceCredentials(t *testing.T) {
 	must(json.Unmarshal(call("POST", securityEventsPath, "", issued.Token, string(raw), "", 200).Body.Bytes(), &received))
 	if received.Event.CheckID == 0 || received.Event.AssetID == 0 {
 		t.Fatal("source intake not linked to check")
+	}
+	if received.Event.Rule != input.Rule {
+		t.Fatal("host protection intake changed the stored rule identity")
+	}
+	exported := call("GET", "/api/v1/workspaces/"+slug+"/reports/compliance/export?format=html", viewer, "", "", "", 200).Body.String()
+	if strings.Contains(exported, input.Rule) || strings.Count(exported, "主机防护状态疑似篡改") < 3 {
+		t.Fatal("host rule label is missing from the report's security event, check, or evidence")
 	}
 	must(json.Unmarshal(call("POST", securityEventsPath, "", issued.Token, string(raw), "", 200).Body.Bytes(), &received))
 	if !received.Replayed || received.Event.AssetID == 0 {
@@ -146,6 +192,45 @@ func TestSecurityOperationsHTTPBoundariesAndSourceCredentials(t *testing.T) {
 	must(err)
 	call("POST", securityEventsPath, "", gatewayToken, string(raw), "", 401)
 	call("GET", runtimeControlsPath, "", gatewayToken, "", "", 200)
+	nodePath := base + hostProtectionNodesPath
+	legacyNodePath := base + legacyHostProtectionNodesPath
+	call("GET", nodePath, foreign, "", "", "", 404)
+	call("GET", legacyNodePath, foreign, "", "", "", 404)
+	call("POST", hostProtectionSnapshotsPath, "", gatewayToken, "{}", "", 401)
+	call("POST", hostProtectionSnapshotsPath, "", issued.Token, `{"quote":"private-proof"}`, "", 400)
+	observed := time.Now().UTC().Truncate(time.Second)
+	snapshot := store.HostProtectionSnapshot{
+		NodeRef: strings.Repeat("a", 64), AssetID: received.Event.AssetID, ObservedAt: observed,
+		Fleet: store.HostProtectionFleet{Status: "healthy", Trust: "enrolled", LastSeen: observed, Loaded: 1},
+		Exposures: []store.HostProtectionExposure{{Advisory: "CVE-2026-1234", Source: "kernel", Severity: "high",
+			Exposure: "shielded", Binding: "verified", UpatchID: "demo-shield", AppliedOperation: "add", AppliedSequence: 1}},
+	}
+	reportJSON, err := json.Marshal(snapshot)
+	must(err)
+	call("POST", hostProtectionSnapshotsPath, "", issued.Token, string(reportJSON), "", 200)
+	var duplicate store.EndpointAIReceipt
+	must(json.Unmarshal(call("POST", legacyHostProtectionSnapshotsPath, "", issued.Token, string(reportJSON), "", 200).Body.Bytes(), &duplicate))
+	if !duplicate.Replayed {
+		t.Fatal("host protection replay did not preserve the original receipt")
+	}
+	snapshot.NodeRef = strings.Repeat("b", 64)
+	changed, err := json.Marshal(snapshot)
+	must(err)
+	call("POST", hostProtectionSnapshotsPath, "", issued.Token, string(changed), "", 409)
+	report := call("GET", nodePath, viewer, "", "", "", 200)
+	legacyReport := call("GET", legacyNodePath, viewer, "", "", "", 200)
+	if !bytes.Equal(report.Body.Bytes(), legacyReport.Body.Bytes()) {
+		t.Fatal("canonical and legacy node routes returned different snapshots")
+	}
+	var nodes struct {
+		Items []store.HostProtectionNode `json:"items"`
+	}
+	must(json.Unmarshal(report.Body.Bytes(), &nodes))
+	if len(nodes.Items) != 1 || !nodes.Items[0].Fresh || nodes.Items[0].Fleet.Trust != "enrolled" ||
+		nodes.Items[0].AssetID != received.Event.AssetID || len(nodes.Items[0].Exposures) != 1 ||
+		bytes.Contains(report.Body.Bytes(), []byte("nodeRef")) || bytes.Contains(report.Body.Bytes(), []byte(issued.Token)) {
+		t.Fatal("host protection node lost asset, exposure or freshness, or leaked its private binding")
+	}
 	proposal := store.ControlActionInput{Kind: "block_api", RuntimeSourceID: gateway.ID, Method: "GET", Route: "/contacts/{contact_id}", Reason: "Limited approved block", DurationMinutes: 5}
 	raw, _ = json.Marshal(proposal)
 	var action store.ControlAction
@@ -178,6 +263,12 @@ func TestSecurityOperationsHTTPBoundariesAndSourceCredentials(t *testing.T) {
 	call("POST", runtimeControlReceiptsPath, "", gatewayToken, string(raw), "", 409)
 	call("DELETE", fmt.Sprintf("%s/sources/%d", base, issued.Source.ID), owner, "", "", "https://example.invalid", 204)
 	call("POST", securityEventsPath, "", issued.Token, string(raw), "", 401)
+	call("POST", hostProtectionSnapshotsPath, "", issued.Token, string(reportJSON), "", 401)
+	call("POST", legacyHostProtectionSnapshotsPath, "", issued.Token, string(reportJSON), "", 401)
+	must(json.Unmarshal(call("GET", nodePath, viewer, "", "", "", 200).Body.Bytes(), &nodes))
+	if len(nodes.Items) != 1 || nodes.Items[0].Fresh || nodes.Items[0].SourceRevokedAt == nil {
+		t.Fatal("revoked host protection source should show historical, non-fresh evidence")
+	}
 	call("GET", base+"/overview", viewer, "", "", "", 200)
 	call("GET", base+"/events", viewer, "", "", "", 200)
 }

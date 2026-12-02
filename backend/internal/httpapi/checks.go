@@ -18,6 +18,8 @@ func (s *server) checkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/checks/{check}", s.workspace(false, s.checkDetail))
 	mux.HandleFunc("GET "+base+"/checks/{check}/export", s.workspace(false, s.exportCheck))
 	mux.HandleFunc("POST "+base+"/checks/{check}/evidence", s.workspace(true, s.addCheckEvidence))
+	mux.HandleFunc("GET "+base+"/checks/{check}/ai-runtime-evidence/{receipt}", s.workspace(false, s.checkAIRuntimeReceipt))
+	mux.HandleFunc("POST "+base+"/checks/{check}/ai-runtime-evidence", s.workspace(true, s.addCheckAIRuntimeEvidence))
 	mux.HandleFunc("POST "+base+"/checks/{check}/feishu", s.workspace(true, s.addFeishuEvidence))
 	mux.HandleFunc("POST "+base+"/checks/{check}/submit", s.workspace(true, s.submitCheck))
 	mux.HandleFunc("POST "+base+"/checks/{check}/review", s.workspace(false, s.reviewCheck))
@@ -182,6 +184,36 @@ func (s *server) addCheckEvidence(w http.ResponseWriter, r *http.Request, user s
 	input.SourceRecord = strings.TrimSpace(input.SourceRecord)
 	input.Summary = strings.TrimSpace(input.Summary)
 	checkMutationResult(w, s.store.AddEvidence(r.Context(), workspace.ID, user.ID, id, input))
+}
+
+func (s *server) addCheckAIRuntimeEvidence(w http.ResponseWriter, r *http.Request, user store.User, workspace store.Workspace) {
+	var input struct {
+		ReceiptID int64  `json:"receiptId"`
+		Kind      string `json:"kind"`
+	}
+	id, ok := checkID(w, r)
+	if !ok || !readJSONLimit(w, r, &input, 2048) {
+		return
+	}
+	checkMutationResult(w, s.store.AddCheckAIRuntimeEvidence(r.Context(), workspace.ID, user.ID, id, input.ReceiptID, input.Kind))
+}
+
+func (s *server) checkAIRuntimeReceipt(w http.ResponseWriter, r *http.Request, user store.User, workspace store.Workspace) {
+	id, ok := checkID(w, r)
+	if !ok {
+		return
+	}
+	receiptID, err := strconv.ParseInt(r.PathValue("receipt"), 10, 64)
+	if err != nil || receiptID < 1 {
+		checkFailure(w, store.ErrInvalid)
+		return
+	}
+	item, err := s.store.CheckAIRuntimeReceipt(r.Context(), workspace.ID, user.ID, id, receiptID)
+	if err != nil {
+		checkFailure(w, err)
+		return
+	}
+	respond(w, http.StatusOK, item)
 }
 
 func (s *server) submitCheck(w http.ResponseWriter, r *http.Request, user store.User, workspace store.Workspace) {

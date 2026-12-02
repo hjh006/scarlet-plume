@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
 func (s *Store) AddEvidence(ctx context.Context, workspaceID, actorID, checkID int64, input EvidenceInput) error {
+	if strings.EqualFold(strings.TrimSpace(input.SourceSystem), aiRuntimeEvidenceSource) {
+		return ErrInvalid
+	}
 	if err := validateEvidence(&input); err != nil {
 		return err
 	}
@@ -213,10 +217,18 @@ func submissionAllowed(ctx context.Context, tx pgx.Tx, check Check) (bool, error
 	if err != nil || change.ID == 0 {
 		return false, err
 	}
+	remediatedAt := change.CreatedAt
+	if check.Requirement.Code == "X01" && check.Activity != nil && check.Activity.Kind == "ai" {
+		remediatedAt, err = checkRemediationAt(ctx, tx, check.ID, change)
+		if err != nil {
+			return false, err
+		}
+	}
 	err = tx.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM plume.check_evidence
-		WHERE check_id = $1 AND kind = 'retest' AND created_at > $2 AND observed_at > $2)
-	`, check.ID, change.CreatedAt).Scan(&exists)
+		WHERE check_id = $1 AND kind = 'retest' AND created_at > $2 AND observed_at > $2
+	  AND (source_system <> $3 OR ($4 AND created_at > $5 AND observed_at > $5)))
+	`, check.ID, change.CreatedAt, aiRuntimeEvidenceSource, !remediatedAt.IsZero(), remediatedAt).Scan(&exists)
 	return exists, err
 }
 

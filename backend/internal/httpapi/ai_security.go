@@ -11,9 +11,11 @@ import (
 func (s *server) aiSecurityRoutes(mux *http.ServeMux) {
 	const base = "/api/v1/workspaces/{slug}/ai-security"
 	mux.HandleFunc("GET "+base, s.workspace(false, s.getAISecurity))
+	mux.HandleFunc("GET "+base+"/inventory", s.workspace(false, s.getAISecurityInventory))
 	mux.HandleFunc("GET "+base+"/inventory/agents", s.workspace(false, s.getAIAgentInventory))
 	mux.HandleFunc("POST "+base+"/inventory/agents/import", s.workspace(true, s.importAIAgentInventory))
 	s.aiAgentKubernetesRoutes(mux, base+"/inventory/agents")
+	mux.HandleFunc("GET "+base+"/artifacts", s.workspace(false, s.getAISecurityArtifacts))
 	mux.HandleFunc("PUT "+base+"/configuration", s.workspace(true, s.putAISecurity))
 	mux.HandleFunc("POST "+base+"/evaluate", s.workspace(true, s.evaluateAISecurity))
 	mux.HandleFunc("POST "+base+"/evaluations", s.workspace(true, s.runAISecurityEvaluations))
@@ -24,6 +26,14 @@ func (s *server) aiSecurityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/runtime-config", s.workspace(false, s.runtimeAISecurityConfig))
 	s.aiSecurityRegressionRoutes(mux)
 	s.aiSecurityHistoryRoutes(mux)
+}
+func (s *server) getAISecurityInventory(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
+	v, err := s.store.AISecurityInventory(r.Context(), ws.ID, u.ID)
+	if err != nil {
+		operationsFailure(w, err)
+		return
+	}
+	respond(w, http.StatusOK, v)
 }
 func (s *server) getAIAgentInventory(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
 	q := r.URL.Query()
@@ -48,6 +58,15 @@ func (s *server) importAIAgentInventory(w http.ResponseWriter, r *http.Request, 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *server) getAISecurityArtifacts(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
+	items, err := s.store.AISecurityArtifacts(r.Context(), ws.ID, u.ID)
+	if err != nil {
+		operationsFailure(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, items)
+}
 func (s *server) getAISecurity(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
 	v, e := s.store.AISecurityBundle(r.Context(), ws.ID, u.ID)
 	if e != nil {

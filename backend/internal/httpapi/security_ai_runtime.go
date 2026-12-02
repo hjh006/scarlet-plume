@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -16,26 +17,74 @@ const aiSecurityRuntimePrefix = "spai_"
 func (s *server) aiSecurityRuntimeRoutes(mux *http.ServeMux) {
 	const base = "/api/v1/workspaces/{slug}/ai-security"
 	mux.HandleFunc("GET "+base+"/runtime-evidence", s.workspace(false, s.aiSecurityRuntimeEvidence))
+	mux.HandleFunc("GET "+base+"/runtime-evidence/{receipt}", s.workspace(false, s.aiSecurityRuntimeInvestigation))
 	mux.HandleFunc("GET "+base+"/runtime-sources", s.workspace(false, s.aiSecurityRuntimeEvidence))
 	mux.HandleFunc("POST "+base+"/runtime-sources", s.workspace(true, s.createAISecurityRuntimeSource))
 	mux.HandleFunc("POST "+base+"/runtime-sources/{source}/rotate-token", s.workspace(true, s.rotateAISecurityRuntimeSource))
 	mux.HandleFunc("POST "+base+"/runtime-sources/{source}/revoke", s.workspace(true, s.revokeAISecurityRuntimeSource))
 	mux.HandleFunc("POST "+aiSecurityRuntimePath, s.receiveAISecurityRuntimeEvent)
 }
+
+func runtimeEvidenceApplicationScope(query url.Values) (string, string, error) {
+	app, digest := query.Get("applicationId"), query.Get("catalogDigest")
+	if len(query["applicationId"]) > 1 || len(query["catalogDigest"]) > 1 ||
+		(query.Has("applicationId") && app == "") || (query.Has("catalogDigest") && digest == "") {
+		return "", "", store.ErrInvalid
+	}
+	return app, digest, nil
+}
+
+func (s *server) aiSecurityRuntimeInvestigation(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
+	id, ok := operationPathID(w, r, "receipt")
+	if !ok {
+		return
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		securityPlatformFailure(w, store.ErrInvalid)
+		return
+	}
+	app, digest, err := runtimeEvidenceApplicationScope(query)
+	if err != nil {
+		securityPlatformFailure(w, err)
+		return
+	}
+	out, err := s.store.AISecurityRuntimeInvestigation(r.Context(), ws.ID, u.ID, id, app, digest)
+	if err != nil {
+		securityPlatformFailure(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, out)
+}
+
 func (s *server) aiSecurityRuntimeEvidence(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		securityPlatformFailure(w, store.ErrInvalid)
+		return
+	}
 	limit, err := gatewayTaskLimit(r)
 	if err != nil {
 		securityPlatformFailure(w, err)
 		return
 	}
-	q := store.AISecurityRuntimeEvidenceQuery{Before: r.URL.Query().Get("before"), Limit: limit, Kind: r.URL.Query().Get("kind"), Outcome: r.URL.Query().Get("outcome")}
+	app, digest, err := runtimeEvidenceApplicationScope(query)
+	if err != nil {
+		securityPlatformFailure(w, err)
+		return
+	}
+	q := store.AISecurityRuntimeEvidenceQuery{
+		Before: query.Get("before"), Limit: limit, Kind: query.Get("kind"), Outcome: query.Get("outcome"),
+		ApplicationID: app, CatalogDigest: digest,
+	}
 	for _, key := range []string{"before", "limit", "sourceId", "kind", "outcome"} {
-		if len(r.URL.Query()[key]) > 1 {
+		if len(query[key]) > 1 {
 			securityPlatformFailure(w, store.ErrInvalid)
 			return
 		}
 	}
-	if values, present := r.URL.Query()["sourceId"]; present {
+	if values, present := query["sourceId"]; present {
 		q.SourceID, err = strconv.ParseInt(values[0], 10, 64)
 		if err != nil || q.SourceID < 1 {
 			securityPlatformFailure(w, store.ErrInvalid)

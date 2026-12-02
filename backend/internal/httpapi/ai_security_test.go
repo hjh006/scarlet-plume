@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/hjh006/scarlet-plume/backend/internal/store"
+	"github.com/hjh006/scarlet-plume/backend/pkg/aiendpointdiscovery"
 	"github.com/hjh006/scarlet-plume/backend/pkg/aisecurity"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"net/http"
@@ -112,6 +113,11 @@ func TestAISecurityHTTPRolesGateExportAndNoRawBody(t *testing.T) {
 	_, e = pool.Exec(ctx, `UPDATE plume.memberships SET role='viewer' WHERE workspace_id=$1 AND user_id=$2`, ws.ID, viewer)
 	must(e)
 	call("PUT", base+"/configuration", input, ownerCookie, origin, 200)
+	var artifacts store.AIArtifactInventory
+	must(json.Unmarshal(call("GET", base+"/artifacts", nil, viewerCookie, origin, 200).Body.Bytes(), &artifacts))
+	if len(artifacts.Draft) != 1 || artifacts.Draft[0].Signature != "verified" || len(artifacts.Published) != 0 {
+		t.Fatalf("unexpected draft artifact evidence %+v", artifacts)
+	}
 	call("PUT", base+"/configuration", input, ownerCookie, origin, 409)
 	var batch store.AISecurityEvaluation
 	must(json.Unmarshal(call("POST", base+"/evaluations", struct{}{}, ownerCookie, origin, 201).Body.Bytes(), &batch))
@@ -134,6 +140,27 @@ func TestAISecurityHTTPRolesGateExportAndNoRawBody(t *testing.T) {
 	publish := map[string]any{"expectedRevision": 1, "evaluationId": batch.ID, "note": "Independent HTTP review"}
 	call("POST", base+"/publish", publish, ownerCookie, origin, 403)
 	call("POST", base+"/publish", publish, reviewCookie, origin, 200)
+	must(json.Unmarshal(call("GET", base+"/artifacts", nil, viewerCookie, origin, 200).Body.Bytes(), &artifacts))
+	if len(artifacts.Published) != 1 || artifacts.Published[0].CatalogMatch != "endpoint_observation_required" ||
+		len(artifacts.Published[0].ApplicationIDs) != 1 || artifacts.Published[0].ApplicationIDs[0] != "application" {
+		t.Fatalf("unexpected published artifact evidence %+v", artifacts)
+	}
+	sourceDigest := sessionHash("artifact-observation-fixture")
+	_, e = repo.CreateOperationsSource(ctx, ws.ID, owner.ID, store.OperationsSourceInput{Name: "Verified skill fixture", Kind: "security_events", OwnerTeam: "QA"}, sourceDigest)
+	must(e)
+	report := aiendpointdiscovery.Report{DeviceRef: strings.Repeat("b", 64), OS: "darwin", ObservedAt: time.Now().UTC(),
+		ProcessScan: "unavailable", SkillScans: []aiendpointdiscovery.SkillScan{{Runtime: "agents", Status: "complete"}},
+		Skills: []aiendpointdiscovery.Skill{{Runtime: "agents", Name: "verified-skill", MarkerDigest: statement.Digest}}}
+	_, e = repo.ReceiveEndpointAIDiscovery(ctx, sourceDigest, report)
+	must(e)
+	report.DeviceRef = strings.Repeat("c", 64)
+	report.Skills[0].MarkerDigest = strings.Repeat("d", 64)
+	_, e = repo.ReceiveEndpointAIDiscovery(ctx, sourceDigest, report)
+	must(e)
+	must(json.Unmarshal(call("GET", base+"/artifacts", nil, viewerCookie, origin, 200).Body.Bytes(), &artifacts))
+	if artifacts.Published[0].MarkerMatches != 1 || artifacts.Published[0].MarkerMismatches != 1 {
+		t.Fatalf("unexpected marker observation counts %+v", artifacts.Published[0])
+	}
 	call("GET", base+"/runtime-config", nil, viewerCookie, origin, 200)
 	now := time.Now().UTC()
 	request := aisecurity.Request{RequestID: "http-raw-body-check-001", Kind: "rag", ApplicationID: "application", PrincipalID: "principal", DocumentIDs: []string{"document"}, Input: "raw-body-secret-must-not-return", IssuedAt: now, ExpiresAt: now.Add(4 * time.Second)}

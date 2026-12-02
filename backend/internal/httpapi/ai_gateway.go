@@ -21,7 +21,9 @@ func (s *server) gatewayRoutes(mux *http.ServeMux) {
 	}{
 		{"GET " + base, s.getGateway}, {"PUT " + base + "/config", s.saveGateway}, {"GET " + base + "/config/export", s.exportGateway},
 		{"POST " + base + "/credentials", s.createGatewayCredential}, {"DELETE " + base + "/credentials/{id}", s.revokeGatewayCredential},
-		{"GET " + base + "/audit", s.getGatewayAudit}, {"GET " + base + "/audit/export", s.getGatewayAudit}, {"GET " + base + "/reservations", s.getGatewayReservations}, {"POST " + base + "/cache/invalidate", s.invalidateGatewayCache},
+		{"GET " + base + "/audit", s.getGatewayAudit}, {"GET " + base + "/audit/export", s.getGatewayAudit},
+		{"GET " + base + "/audit/{sequence}/response-target", s.getGatewayResponseTarget},
+		{"GET " + base + "/reservations", s.getGatewayReservations}, {"POST " + base + "/cache/invalidate", s.invalidateGatewayCache},
 		{"GET " + base + "/finops", s.getGatewayFinOps},
 		{"PUT " + base + "/finops/{reservationId}/invoice", s.recordGatewayInvoice},
 	} {
@@ -240,6 +242,20 @@ func (s *server) getGatewayAudit(w http.ResponseWriter, r *http.Request, u store
 	}
 	respond(w, 200, out)
 }
+func (s *server) getGatewayResponseTarget(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
+	id, ok := operationPathID(w, r, "sequence")
+	if !ok {
+		return
+	}
+	out, err := s.store.GatewayAuditResponseTarget(r.Context(), ws.ID, u.ID, id)
+	if err != nil {
+		gatewayFailure(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, out)
+}
+
 func (s *server) getGatewayReservations(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
 	limit := 100
 	if raw := r.URL.Query().Get("limit"); raw != "" {

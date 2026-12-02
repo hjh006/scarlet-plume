@@ -26,6 +26,7 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 	repo := New(pool)
+	unscoped := GovernanceOpsScope{}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -100,41 +101,41 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 	in := governanceops.Input{Kind: "rights_request", Title: "Copy request", Owner: "privacy", ActivityID: activity.ID, CheckIDs: []int64{check.ID}, EvidenceIDs: []int64{evidence}, RegulationIDs: []string{"cn-pipl-2021"}, Applicability: "applicable", ApplicabilityReason: "Verified relevant processing", Details: governanceops.Details{RequestType: "copy", SubjectRef: strings.Repeat("a", 64), ReceivedAt: &now, IdentityStatus: "verified", IdentityEvidenceID: evidence, Outcome: "delivered by source", Resolution: "fulfilled"}, Receipts: []governanceops.Receipt{{Purpose: "identity_verification", EvidenceID: evidence}, {Purpose: "response_delivery", EvidenceID: evidence}}}
 	bad := in
 	bad.ActivityID = foreignActivity.ID
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad, unscoped)
 	want(err, ErrInvalid)
 	bad = in
 	bad.CheckIDs = []int64{foreignCheck.ID}
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad, unscoped)
 	want(err, ErrInvalid)
 	bad = in
 	bad.EvidenceIDs = []int64{foreignEvidence}
 	bad.Details.IdentityEvidenceID = foreignEvidence
 	bad.Receipts = nil
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad, unscoped)
 	want(err, ErrInvalid)
 	bad = in
 	bad.Details.IdentityEvidenceID = foreignEvidence
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad, unscoped)
 	want(err, ErrInvalid)
 	bad = in
 	bad.Receipts = []governanceops.Receipt{{Purpose: "identity_verification", EvidenceID: foreignEvidence}}
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad, unscoped)
 	want(err, ErrInvalid)
 	bad = in
 	bad.CheckIDs = []int64{secondCheck.ID}
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad, unscoped)
 	want(err, ErrInvalid)
 	bad = in
 	bad.CheckIDs = nil
 	bad.EvidenceIDs = []int64{secondEvidence}
 	bad.Details.IdentityEvidenceID = secondEvidence
 	bad.Receipts = []governanceops.Receipt{{Purpose: "identity_verification", EvidenceID: secondEvidence}, {Purpose: "response_delivery", EvidenceID: secondEvidence}}
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, bad, unscoped)
 	want(err, ErrInvalid)
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, viewer, 0, in)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, viewer, 0, in, unscoped)
 	want(err, ErrForbidden)
 	pendingPlan := governanceops.Input{Kind: "audit", Title: "Audit plan", Owner: "privacy", Applicability: "unknown", ApplicabilityReason: "Collecting scale and scope", Details: governanceops.Details{Scope: "PI compliance audit"}}
-	plan, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, pendingPlan)
+	plan, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, pendingPlan, unscoped)
 	must(err)
 	if plan.Status != "draft" || len(plan.Evidence) != 0 || len(plan.Regulations) != 0 {
 		t.Fatal("pending plan did not preserve unknowns", plan)
@@ -142,16 +143,16 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 	lateRequest := in
 	receivedLater := now.Add(30 * time.Second)
 	lateRequest.Details.ReceivedAt = &receivedLater
-	staleRecord, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, lateRequest)
+	staleRecord, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, lateRequest, unscoped)
 	must(err)
 	if len(staleRecord.EvidenceIssues) == 0 {
 		t.Fatal("old receipt silently accepted for new request")
 	}
-	staleRecord, err = repo.ActGovernanceOps(ctx, ws.ID, operator, staleRecord.ID, governanceops.Action{Revision: staleRecord.Revision, Action: "start", Note: "investigate stale evidence"})
+	staleRecord, err = repo.ActGovernanceOps(ctx, ws.ID, operator, staleRecord.ID, governanceops.Action{Revision: staleRecord.Revision, Action: "start", Note: "investigate stale evidence"}, unscoped)
 	must(err)
-	_, err = repo.ActGovernanceOps(ctx, ws.ID, operator, staleRecord.ID, governanceops.Action{Revision: staleRecord.Revision, Action: "submit", Note: "attempt old receipt reuse"})
+	_, err = repo.ActGovernanceOps(ctx, ws.ID, operator, staleRecord.ID, governanceops.Action{Revision: staleRecord.Revision, Action: "submit", Note: "attempt old receipt reuse"}, unscoped)
 	want(err, ErrEvidenceRequired)
-	record, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, in)
+	record, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, in, unscoped)
 	must(err)
 	if len(record.Evidence) != 1 || record.Evidence[0].SourceRecord != "receipt-1" || len(record.Evidence[0].SnapshotDigest) != 64 || len(record.Regulations) != 1 || len(record.History) != 1 {
 		t.Fatalf("missing frozen evidence: %#v", record)
@@ -163,17 +164,17 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 	}
 	_, err = pool.Exec(ctx, `UPDATE plume.check_evidence SET summary='later source edit' WHERE id=$1`, evidence)
 	must(err)
-	frozen, err := repo.GovernanceOpsRecord(ctx, ws.ID, viewer, record.ID)
+	frozen, err := repo.GovernanceOpsRecord(ctx, ws.ID, viewer, record.ID, unscoped)
 	must(err)
 	if frozen.Evidence[0].Summary != "original recorded receipt" {
 		t.Fatal("snapshot overwritten by source changes")
 	}
 	action := func(actor int64, name string) (GovernanceOpsRecord, error) {
-		return repo.ActGovernanceOps(ctx, ws.ID, actor, record.ID, governanceops.Action{Revision: record.Revision, Action: name, Note: "independent case handling"})
+		return repo.ActGovernanceOps(ctx, ws.ID, actor, record.ID, governanceops.Action{Revision: record.Revision, Action: name, Note: "independent case handling"}, unscoped)
 	}
 	record, err = action(operator, "start")
 	must(err)
-	_, err = repo.ActGovernanceOps(ctx, ws.ID, operator, record.ID, governanceops.Action{Revision: 1, Action: "submit", Note: "stale revision"})
+	_, err = repo.ActGovernanceOps(ctx, ws.ID, operator, record.ID, governanceops.Action{Revision: 1, Action: "submit", Note: "stale revision"}, unscoped)
 	want(err, ErrConflict)
 	record, err = action(operator, "submit")
 	must(err)
@@ -189,11 +190,13 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 		t.Fatal(record.Status)
 	}
 	in.Revision = record.Revision
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, record.ID, in)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, record.ID, in, unscoped)
 	want(err, ErrConflict)
-	_, err = repo.GovernanceOpsRecord(ctx, other.ID, otherUser.ID, record.ID)
+	_, err = repo.GovernanceOpsRecord(ctx, other.ID, otherUser.ID, record.ID, unscoped)
 	want(err, ErrNotFound)
-	_, err = repo.GovernanceOpsHistory(ctx, other.ID, otherUser.ID, record.ID, 0, 50)
+	_, err = repo.GovernanceOpsHistory(ctx, other.ID, otherUser.ID, record.ID, 0, 50, unscoped)
+	want(err, ErrNotFound)
+	_, err = repo.ListGovernanceOps(ctx, ws.ID, viewer, "", "", 0, 50, GovernanceOpsScope{ActivityID: foreignActivity.ID})
 	want(err, ErrNotFound)
 	if _, err = pool.Exec(ctx, `UPDATE plume.governance_ops_events SET note='overwrite' WHERE record_id=$1`, record.ID); err == nil {
 		t.Fatal("history update allowed")
@@ -201,16 +204,16 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 	// Lists and history expose true keyset continuation, not silently truncated
 	// fixed windows. Interleave a new record before fetching the continuation.
 	in.Revision = 0
-	second, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, in)
+	second, err := repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, in, unscoped)
 	must(err)
-	firstPage, err := repo.ListGovernanceOps(ctx, ws.ID, viewer, "rights_request", "", 0, 1)
+	firstPage, err := repo.ListGovernanceOps(ctx, ws.ID, viewer, "rights_request", "", 0, 1, unscoped)
 	must(err)
 	if len(firstPage.Items) != 1 || firstPage.Items[0].ID != second.ID || !firstPage.HasMore || firstPage.NextCursor != second.ID {
 		t.Fatal("invalid first page", firstPage)
 	}
-	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, in)
+	_, err = repo.SaveGovernanceOps(ctx, ws.ID, operator, 0, in, unscoped)
 	must(err)
-	page, err := repo.ListGovernanceOps(ctx, ws.ID, viewer, "rights_request", "", firstPage.NextCursor, 1)
+	page, err := repo.ListGovernanceOps(ctx, ws.ID, viewer, "rights_request", "", firstPage.NextCursor, 1, unscoped)
 	must(err)
 	if len(page.Items) != 1 || page.Items[0].ID != record.ID || !page.HasMore {
 		t.Fatal("keyset skipped or duplicated", page)
@@ -218,7 +221,7 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 	seen := map[int64]bool{}
 	cursor := int64(0)
 	for {
-		p, e := repo.GovernanceOpsHistory(ctx, ws.ID, viewer, record.ID, cursor, 1)
+		p, e := repo.GovernanceOpsHistory(ctx, ws.ID, viewer, record.ID, cursor, 1, unscoped)
 		must(e)
 		if len(p.Items) != 1 || seen[p.Items[0].ID] {
 			t.Fatal("history duplicate/missing", p)
@@ -232,6 +235,6 @@ func TestGovernanceOpsTenantEvidenceIndependenceAndHistory(t *testing.T) {
 	if len(seen) != 4 {
 		t.Fatal("missing history revisions", len(seen))
 	}
-	_, err = repo.ListGovernanceOps(ctx, ws.ID, viewer, "rights_request", "", 0, 101)
+	_, err = repo.ListGovernanceOps(ctx, ws.ID, viewer, "rights_request", "", 0, 101, unscoped)
 	want(err, ErrInvalid)
 }

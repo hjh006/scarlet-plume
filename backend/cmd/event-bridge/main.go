@@ -21,9 +21,9 @@ import (
 
 func main() {
 	origin := flag.String("url", "", "fixed Scarlet Plume HTTPS origin")
-	format := flag.String("format", "normalized", "normalized, wazuh, wazuh_context, pgaudit or ai_artifact_scan")
+	format := flag.String("format", "normalized", "normalized, wazuh, wazuh_context, pgaudit, host_status, host_telemetry, host_fleet or ai_artifact_scan")
 	file := flag.String("file", "", "read a single input file instead of stdin")
-	assetID := flag.Int64("asset-id", 0, "existing workspace asset for AI artifact scan")
+	assetID := flag.Int64("asset-id", 0, "existing workspace asset for host protection or AI artifact scan")
 	artifactKind := flag.String("artifact-kind", "", "independently selected AI artifact kind: model_weights or dataset")
 	artifactSHA256 := flag.String("artifact-sha256", "", "independently recorded SHA-256 for the selected artifact")
 	scannerID := flag.String("scanner-id", "", "independently approved scanner ID")
@@ -33,7 +33,7 @@ func main() {
 	if flag.NArg() != 0 {
 		stop("use -file to specify the input file")
 	}
-	inputFormat := *format
+	inputFormat := canonicalFormat(*format)
 	artifactScan := inputFormat == artifactScanFormat
 	pin := artifactScanPin{Kind: *artifactKind, SHA256: *artifactSHA256, ScannerID: *scannerID}
 	if artifactScan && !pin.valid() {
@@ -42,8 +42,8 @@ func main() {
 	if !artifactScan && (*projectOnly || *artifactKind != "" || *artifactSHA256 != "" || *scannerID != "") {
 		stop("artifact pins and offline projection require -format ai_artifact_scan")
 	}
-	if *assetID < 0 || *assetID > 0 && !artifactScan {
-		stop("provide a positive asset ID for AI artifact scan")
+	if *assetID < 0 || *assetID > 0 && inputFormat != "host_status" && inputFormat != "host_telemetry" && !artifactScan {
+		stop("provide a positive asset ID for host protection or AI artifact scan")
 	}
 	var u *url.URL
 	var token string
@@ -90,10 +90,22 @@ func main() {
 				bodies = append(bodies, body)
 			}
 		}
+	} else if inputFormat == "host_fleet" {
+		u.Path = "/api/v1/operations/host-protection/node-snapshots"
+		var body []byte
+		body, err = projectHostFleet(raw)
+		bodies = append(bodies, body)
 	} else {
 		var event store.SecurityEventInput
 		event, err = projectEvent(inputFormat, raw)
+		if errors.Is(err, errHostNoAlert) || errors.Is(err, errHostTelemetryNoSignal) {
+			fmt.Println("host protection input contains no reportable security event")
+			return
+		}
 		if err == nil {
+			if *assetID > 0 {
+				event.AssetID = *assetID
+			}
 			var body []byte
 			body, err = json.Marshal(event)
 			bodies = append(bodies, body)
@@ -114,7 +126,9 @@ func main() {
 		fmt.Println("report contains no positive findings")
 		return
 	}
-	u.Path = "/api/v1/operations/security-events"
+	if inputFormat != "host_fleet" {
+		u.Path = "/api/v1/operations/security-events"
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
@@ -124,7 +138,7 @@ func main() {
 			stop(err.Error())
 		}
 	}
-	fmt.Println("event metadata accepted")
+	fmt.Println("source metadata accepted")
 }
 
 func deliverSecurityEvent(client *http.Client, endpoint, token string, body []byte) error {
@@ -159,7 +173,26 @@ func deliverSecurityEvent(client *http.Client, endpoint, token string, body []by
 }
 func stop(message string) { fmt.Fprintln(os.Stderr, message); os.Exit(1) }
 
+func canonicalFormat(format string) string {
+	switch format {
+	case "shirudo_status":
+		return "host_status"
+	case "shirudo_telemetry":
+		return "host_telemetry"
+	case "shirudo_fleet":
+		return "host_fleet"
+	default:
+		return format
+	}
+}
+
 func projectEvent(format string, raw []byte) (store.SecurityEventInput, error) {
+	if format == "host_status" {
+		return projectHostStatus(raw)
+	}
+	if format == "host_telemetry" {
+		return projectHostTelemetry(raw)
+	}
 	if format == "wazuh_context" || format == "pgaudit" {
 		return projectDataEvent(format, raw)
 	}

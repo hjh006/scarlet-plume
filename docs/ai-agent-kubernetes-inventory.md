@@ -1,6 +1,6 @@
 # Kubernetes Agent 盘点
 
-在「AI 运行时安全 → Agent 资产与授权」为每个获准的集群与命名空间设置独立来源。工作区负责人填写来源名称与命名空间，创建采集凭据。令牌只在签发时显示，由负责该命名空间的采集任务保管。已撤销来源仍保留最后观察，显示为历史。
+在「AI 安全 → AI 资产盘点 → Agent 资产与授权」为每个获准的集群与命名空间设置独立来源。工作区负责人填写来源名称与命名空间，创建采集凭据。令牌只在签发时显示，由负责该命名空间的采集任务保管。已撤销来源仍保留最后观察，显示为历史。
 
 采集账号只需在该命名空间对 `apps` API 组的 `deployments` 拥有 `list` 权限。使用受控的 kubeconfig 和显式上下文。仅当 Deployment 的 `metadata.labels` 包含 `scarletplume.io/ai-agent: "true"` 时登记。支持以下 `metadata.annotations`。
 

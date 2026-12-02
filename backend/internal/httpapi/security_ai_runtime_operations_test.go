@@ -67,9 +67,44 @@ func TestAIRuntimeRotationOneTimeCredentialsAndReceiptPaginationHTTP(t *testing.
 	if json.Unmarshal(view.Body.Bytes(), &page) != nil || !page.HasMore || page.NextCursor == "" || len(page.Events) != 1 {
 		t.Fatal("runtime page metadata missing")
 	}
+	investigationPath := base + "/runtime-evidence/" + strconv.FormatInt(page.Events[0].ID, 10)
+	investigation := identityHTTPRequest(t, f.handler, "GET", investigationPath+"?applicationId=app&catalogDigest="+digest, "", f.viewerCookie, "", 200)
+	var joined store.AISecurityRuntimeInvestigation
+	if json.Unmarshal(investigation.Body.Bytes(), &joined) != nil || joined.ReceiptID != page.Events[0].ID || len(joined.Events) != 3 || !joined.Legacy ||
+		strings.Contains(investigation.Body.String(), source.Token) || strings.Contains(investigation.Body.String(), fresh.Token) || investigation.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("exact runtime investigation lost cross-page legacy evidence or exposed source credentials")
+	}
+	identityHTTPRequest(t, f.handler, "GET", investigationPath, "", nil, "", 401)
+	identityHTTPRequest(t, f.handler, "GET", investigationPath+"?applicationId=other", "", f.viewerCookie, "", 404)
+	identityHTTPRequest(t, f.handler, "GET", investigationPath+"?applicationId=app&catalogDigest="+strings.Repeat("0", 64), "", f.viewerCookie, "", 404)
+	identityHTTPRequest(t, f.handler, "GET", investigationPath+"?applicationId=app&applicationId=other", "", f.viewerCookie, "", 400)
 	identityHTTPRequest(t, f.handler, "GET", base+"/runtime-evidence?limit=1&before="+page.NextCursor, "", f.viewerCookie, "", 200)
 	identityHTTPRequest(t, f.handler, "GET", base+"/runtime-evidence?kind=rag&before="+page.NextCursor, "", f.cookie, "", 400)
-	for _, query := range []string{"limit=", "limit=0", "limit=201", "limit=invalid", "limit=1&limit=2", "sourceId=0", "sourceId=oops", "kind=unknown", "outcome=success", "before=invalid"} {
+	identityHTTPRequest(t, f.handler, "GET", base+"/runtime-evidence?applicationId=app&before="+page.NextCursor, "", f.viewerCookie, "", 400)
+	scoped := base + "/runtime-evidence?limit=1&applicationId=app&catalogDigest=" + digest
+	filtered := identityHTTPRequest(t, f.handler, "GET", scoped, "", f.viewerCookie, "", 200)
+	var filteredPage store.AISecurityRuntimeEvidence
+	if json.Unmarshal(filtered.Body.Bytes(), &filteredPage) != nil || len(filteredPage.Sources) != 1 ||
+		filteredPage.Sources[0].ID != source.Source.ID || len(filteredPage.Events) != 1 ||
+		filteredPage.Events[0].ApplicationID != "app" || filteredPage.Events[0].CatalogDigest != digest ||
+		!filteredPage.HasMore || filteredPage.NextCursor == "" ||
+		strings.Contains(filtered.Body.String(), source.Token) || strings.Contains(filtered.Body.String(), fresh.Token) ||
+		strings.Contains(filtered.Body.String(), "token_hash") {
+		t.Fatal("scoped receipt page or token boundary is invalid")
+	}
+	identityHTTPRequest(t, f.handler, "GET", scoped+"&before="+filteredPage.NextCursor, "", f.viewerCookie, "", 200)
+	identityHTTPRequest(t, f.handler, "GET", base+"/runtime-evidence?before="+filteredPage.NextCursor, "", f.viewerCookie, "", 400)
+	unmatched := identityHTTPRequest(t, f.handler, "GET", base+"/runtime-evidence?applicationId=unknown-app", "", f.viewerCookie, "", 200)
+	if json.Unmarshal(unmatched.Body.Bytes(), &filteredPage) != nil || len(filteredPage.Sources) != 0 || len(filteredPage.Events) != 0 {
+		t.Fatal("unknown application returned receipt data")
+	}
+	for _, query := range []string{
+		"limit=", "limit=0", "limit=201", "limit=invalid", "limit=1&limit=2", "sourceId=0", "sourceId=oops",
+		"kind=unknown", "outcome=success", "before=invalid", "applicationId=", "applicationId=%20", "applicationId=%ZZ",
+		"applicationId=app&applicationId=app", "catalogDigest=" + digest, "applicationId=app&catalogDigest=",
+		"applicationId=app&catalogDigest=invalid", "applicationId=app&catalogDigest=" + strings.ToUpper(digest),
+		"applicationId=app&catalogDigest=" + digest + "&catalogDigest=" + digest,
+	} {
 		identityHTTPRequest(t, f.handler, "GET", base+"/runtime-evidence?"+query, "", f.cookie, "", 400)
 	}
 	identityHTTPRequest(t, f.handler, "POST", strings.TrimSuffix(path, "/rotate-token")+"/revoke", `{}`, f.cookie, "", 200)

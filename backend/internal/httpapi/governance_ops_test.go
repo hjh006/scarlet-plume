@@ -111,6 +111,18 @@ func TestGovernanceOpsHTTPAuthStrictInputAndIndependentReview(t *testing.T) {
 	}
 	act("start", ownerCookie, 200)
 	act("submit", ownerCookie, 200)
+	for _, tc := range []struct {
+		cookie    string
+		canReview bool
+	}{{ownerCookie, false}, {reviewCookie, true}} {
+		var out struct {
+			CanReview *bool `json:"canReview"`
+		}
+		must(json.Unmarshal(call("GET", path, tc.cookie, "", nil, 200).Body.Bytes(), &out))
+		if out.CanReview == nil || *out.CanReview != tc.canReview {
+			t.Fatalf("unexpected governance review eligibility: want %t", tc.canReview)
+		}
+	}
 	act("approve", ownerCookie, 403)
 	act("approve", reviewCookie, 200)
 	if record.Status != "completed" || record.Revision != 4 || len(record.History) != 4 || record.Evidence[0].Provenance != "recorded_evidence" {
@@ -119,4 +131,41 @@ func TestGovernanceOpsHTTPAuthStrictInputAndIndependentReview(t *testing.T) {
 	call("POST", path+"/actions", ownerCookie, "https://console.invalid", governanceops.Action{Revision: 1, Action: "cancel", Note: "stale"}, 409)
 	call("GET", path+"/history?limit=1", reviewCookie, "", nil, 200)
 	call("GET", path+"/history?cursor=bad", reviewCookie, "", nil, 400)
+
+	activity, err := repo.CreateActivity(ctx, ws.ID, owner.ID, store.ActivityInput{AssetID: asset.ID, Name: "AI fixture", Kind: "ai", Purpose: "scoped governance"})
+	must(err)
+	otherActivity, err := repo.CreateActivity(ctx, ws.ID, owner.ID, store.ActivityInput{AssetID: asset.ID, Name: "Another AI fixture", Kind: "ai", Purpose: "unrelated scope"})
+	must(err)
+	query := fmt.Sprintf("activityId=%d&assetId=%d", activity.ID, asset.ID)
+	call("GET", base+"/records?activityId=invalid", reviewCookie, "", nil, 400)
+	call("GET", base+fmt.Sprintf("/records?assetId=%d", asset.ID), reviewCookie, "", nil, 400)
+	call("GET", base+fmt.Sprintf("/records?activityId=%d&assetId=%d", activity.ID, asset.ID+1), reviewCookie, "", nil, 400)
+	call("POST", base+"/records?"+query, ownerCookie, "https://console.invalid", in, 400)
+	in.ActivityID = activity.ID
+	var one, two store.GovernanceOpsRecord
+	must(json.Unmarshal(call("POST", base+"/records?"+query, ownerCookie, "https://console.invalid", in, 201).Body.Bytes(), &one))
+	must(json.Unmarshal(call("POST", base+"/records?"+query, ownerCookie, "https://console.invalid", in, 201).Body.Bytes(), &two))
+	in.ActivityID = otherActivity.ID
+	call("POST", base+"/records", ownerCookie, "https://console.invalid", in, 201)
+
+	var scoped store.GovernanceOpsPage
+	must(json.Unmarshal(call("GET", base+"/records?limit=1&"+query, reviewCookie, "", nil, 200).Body.Bytes(), &scoped))
+	if scoped.Scope == nil || scoped.Scope.ID != activity.ID || scoped.Scope.AssetID != asset.ID ||
+		len(scoped.Items) != 1 || scoped.Items[0].ID != two.ID || !scoped.HasMore || scoped.NextCursor != two.ID {
+		t.Fatalf("scope or first page invalid: %+v", scoped)
+	}
+	must(json.Unmarshal(call("GET", base+fmt.Sprintf("/records?limit=1&cursor=%d&", scoped.NextCursor)+query, reviewCookie, "", nil, 200).Body.Bytes(), &scoped))
+	if len(scoped.Items) != 1 || scoped.Items[0].ID != one.ID || scoped.HasMore {
+		t.Fatalf("unrelated case affected scoped pagination: %+v", scoped)
+	}
+	scopedRecord := fmt.Sprintf("%s/records/%d", base, one.ID)
+	otherQuery := fmt.Sprintf("activityId=%d", otherActivity.ID)
+	call("GET", scopedRecord+"?"+query, reviewCookie, "", nil, 200)
+	call("GET", scopedRecord+"?"+otherQuery, reviewCookie, "", nil, 404)
+	call("GET", scopedRecord+"/history?"+otherQuery, reviewCookie, "", nil, 404)
+	in.Revision = one.Revision
+	call("PUT", scopedRecord+"?"+otherQuery, ownerCookie, "https://console.invalid", in, 404)
+	action := governanceops.Action{Revision: one.Revision, Action: "start", Note: "Scope-verified handling"}
+	call("POST", scopedRecord+"/actions?"+otherQuery, ownerCookie, "https://console.invalid", action, 404)
+	call("POST", scopedRecord+"/actions?"+query, ownerCookie, "https://console.invalid", action, 200)
 }

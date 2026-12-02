@@ -17,6 +17,7 @@ var ErrReportScopeTooLarge = errors.New("report scope is too large")
 
 type ComplianceReport struct {
 	AssessmentReferences *ReportAssessmentReferences `json:"assessmentReferences,omitempty"`
+	GovernanceReferences *ReportGovernanceReferences `json:"governanceReferences,omitempty"`
 	Operations           *ReportOperations           `json:"operations,omitempty"`
 	Workspace            ReportWorkspace             `json:"workspace"`
 	GeneratedAt          time.Time                   `json:"generatedAt"`
@@ -65,6 +66,7 @@ type ReportCounts struct {
 }
 
 type ReportCheck struct {
+	AIRuntimeReceipts   []ReportAIRuntimeReceipt `json:"aiRuntimeReceipts,omitempty"`
 	RuntimeFinding      *RuntimeFinding          `json:"runtimeFinding,omitempty"`
 	Check               Check                    `json:"check"`
 	Evidence            []Evidence               `json:"evidence"`
@@ -108,10 +110,16 @@ func (s *Store) ComplianceReport(ctx context.Context, workspaceID, actorID, acti
 		if err := readReportHistory(ctx, tx, workspaceID, &report); err != nil {
 			return err
 		}
+		if err := readReportAIRuntimeEvidence(ctx, tx, workspaceID, &report); err != nil {
+			return err
+		}
 		if err := readReportDataFlows(ctx, tx, workspaceID, &report); err != nil {
 			return err
 		}
 		if err := readReportCatalogDiscovery(ctx, tx, workspaceID, &report); err != nil {
+			return err
+		}
+		if err := readReportGovernanceReferences(ctx, tx, workspaceID, &report); err != nil {
 			return err
 		}
 		if err := readReportOperations(ctx, tx, workspaceID, &report); err != nil {

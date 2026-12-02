@@ -1,0 +1,51 @@
+赤翎 Linux 主机防护接入包
+Third-party attribution and compatibility references
+
+本接入包包含赤翎事件桥接器、导出器、操作员脚本及文档。原生运行时、
+Linux 内核补丁、签名镜像、BPF 和 Java 防护制品由客户侧另行部署。
+
+兼容接口来源：shirudo
+固定参考版本：8a8e165816861d257567f92aeedb957fb91bc97b
+版本源码：https://github.com/shirudo-dev/shirudo/tree/8a8e165816861d257567f92aeedb957fb91bc97b
+项目许可证：https://raw.githubusercontent.com/shirudo-dev/shirudo/8a8e165816861d257567f92aeedb957fb91bc97b/LICENSE
+BPF 源文件采用各自 SPDX 许可证声明，详见同版本 README 的 License 节。
+
+operate-shield.sh 中原生防护事件摘要和链计算参照该版本 BSD-2-Clause
+文件 util/chain.c 中的 chain_upatch_tag、chain_upatch_event 与 chain_fold，
+并在接入脚本中以 Python 实现。原始许可证声明随本通知保留。
+来源：https://github.com/shirudo-dev/shirudo/blob/8a8e165816861d257567f92aeedb957fb91bc97b/util/chain.c#L108-L159
+
+技术参考
+  节点快照：ClickHouse 表 shirudo.node_status 与 shirudo.node_vulns。
+  系统要求：https://docs.shirudo.dev/operate/plan/system-requirements.html
+  部署与分发：https://docs.shirudo.dev/operate/run/deliver-packages.html
+  节点证明：https://docs.shirudo.dev/operate/run/attest.html
+  节点状态：https://docs.shirudo.dev/operate/backend/status.html
+  漏洞暴露：https://docs.shirudo.dev/operate/backend/exposure.html
+  原生状态格式：https://docs.shirudo.dev/reference/formats/status-json.html
+  原生遥测格式：https://docs.shirudo.dev/reference/formats/map-export.html#json-lines
+  原生运行时：https://docs.shirudo.dev/reference/cli/shirudo.html#runtime-binary
+
+BSD 2-Clause License
+
+Copyright (c) 2026 Authors of shirudo
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

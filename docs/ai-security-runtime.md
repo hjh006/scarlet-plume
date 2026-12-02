@@ -125,11 +125,11 @@ renewal or maximum lease duration is imposed.
 
 ## RAG: authorization before content release
 
-RAG executes an explicit document-ID retrieval gate. The catalog holds ACLs;
-the private local document source contains only `{id, version, content}` rows.
-The runtime authorizes every requested document before loading that source,
-matches the actual source version and rechecks the current catalog before
-releasing content. Revocation or a catalog change suppresses the result.
+RAG executes an explicit document-ID retrieval gate against catalog ACLs. The runtime
+supports a private snapshot of `{id, version, content}` rows or a fixed, workspace-bound
+[authenticated HTTP document source](ai-security-source-connector.md). It authorizes
+each requested document before reading it, matches the source version and rechecks
+authorization before releasing content. Revocation or a catalog change suppresses the result.
 
 When catalog `Document.integrityDigest` is set, SHA-256 of the actual UTF-8
 `content` bytes must match it, even if the source version is unchanged. A
@@ -197,7 +197,10 @@ string content, `stop` or `length` finish reason, and a reported model exactly
 matching `upstreamModel` (or the catalog ID). The accepted top-level metadata is
 `id`, `object`, `created`, `model`, `choices`, `usage`, `system_fingerprint`,
 `service_tier`; choices may also contain `logprobs`, and messages may contain an
-empty/null `refusal`. Unknown fields, nonempty refusal, tool/function calls,
+empty/null `refusal`. For non-streaming models configured with
+`provider: "llama.cpp"`, the adapter also accepts the typed numeric `timings`
+fields and `usage.prompt_tokens_details.cached_tokens`. Unknown fields,
+nonempty refusal, tool/function calls,
 multimodal content and HTTP-200 error bodies are suppressed. Only
 `{model, output, finishReason}` is returned, after inspecting that normalized
 text/JSON and applying the existing context category taint. Provider metadata
@@ -327,13 +330,14 @@ and [base protocol](https://modelcontextprotocol.io/specification/2026-07-28/bas
 ## Local service deployment
 
 Build with `go -C backend build ./cmd/ai-security-agent`. Required flags are
-`-config`, `-bindings`, `-audit` and `-journal`; `-documents` is required when
-using RAG. Production also requires `-tls-cert` and `-tls-key`. `-listen`
+`-config`, `-bindings`, `-audit` and `-journal`. For RAG, select `-documents`
+or set `-document-source-url`, `-document-source-token-file` and `-workspace`
+together. Production also requires `-tls-cert` and `-tls-key`. `-listen`
 defaults to `127.0.0.1:8900`; `-concurrency` defaults to 8 and is bounded 1–32.
 
 Configuration/document files must be private regular files with no group/other
 permission bits. Maximum file sizes are 4 MiB for the catalog, 1 MiB for bindings
-and 8 MiB for the document source. Unknown fields and trailing JSON are rejected.
+and 8 MiB for the local document snapshot. Unknown fields and trailing JSON are rejected.
 Bindings contain `credentials: [{tokenHash, applicationId, principalId}]` and
 `targets: {endpointRef: {url, authorizationEnv?}}`. `authorizationEnv` refers to
 an environment variable holding an upstream bearer token; raw credentials and
