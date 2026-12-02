@@ -36,3 +36,5 @@ __pycache__/
 /backend/.tmp-*/
 
 /governance/static/extensions/*.zip
+/governance/static/downloads/scarlet-macos-discovery.zip
+/governance/static/downloads/scarlet-macos-discovery.pkg
