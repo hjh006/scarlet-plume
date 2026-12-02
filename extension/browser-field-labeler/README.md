@@ -1,6 +1,14 @@
 # 当前页字段标注扩展
 
-在 Chrome / Edge 的扩展管理页开启开发者模式，选择“加载已解压的扩展程序”，选择本目录。无需授予全部网站权限；只有用户点击扩展并确认授权后，`activeTab` 才允许本次读取当前页。源码 ZIP 解压后同样加载。
+## 安装
+
+- Chrome / Edge。解压 `browser-field-labeler.zip`，在扩展管理页开启开发者模式，选择“加载已解压的扩展程序”，再选择解压后的 `browser-field-labeler` 目录。
+- Firefox。进入 `about:debugging#/runtime/this-firefox`，选择“临时载入附加组件”，直接选 `browser-field-labeler-firefox.zip`。从源码目录调试时也可以选择 `manifest.json`。临时安装在 Firefox 重启后失效，标准版持久安装需要 Mozilla 签名。 [Firefox 临时安装说明](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+- Safari。macOS 可使用 Safari 的临时扩展方式加载开发目录。面向部署的 Safari Web 扩展需要 Apple 的宿主应用打包与签名。 [Safari 扩展测试与部署](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension)
+
+点击扩展后仍需在弹窗中确认授权，扩展仅用 `activeTab` 权限读取本次选定的页面。
+
+## 使用
 
 1. 在已获授权的业务页面打开所需表单或弹窗，点击扩展，确认当前页授权并读取。
 2. 核对来源路径及字段标签，取消不应传递的项。扩展不读输入值、密码、选项值、正文或跨页/后台流量；页面标签仍可能含业务信息，请逐项核对。
@@ -11,6 +19,8 @@
 
 每次读取最多100项可见字段。不支持浏览器内部页、跨域 iframe、关闭的弹窗、画布及未渲染虚拟列表；它们是覆盖缺口，不代表不存在数据。需要更多页面时逐页授权读取。当前实现不拦截网络请求，不自动翻页或全站抓取，不持久存储页面内容。
 
-验证：从本目录执行 `npm test`，使用合成 DOM 与 Chrome mock，不连接手册环境。
+## 验证和打包
 
-打包：从仓库根目录执行 `npm run package --prefix extension/browser-field-labeler`。本地构建需要 Python 3；脚本仅用 Python 标准库，将源码 ZIP 写入已有 Vite 静态目录 `governance/static/extensions/browser-field-labeler.zip`。`npm run build --prefix web` 会先自动执行同一打包步骤，随后将 ZIP 复制到 `web/dist/extensions/`。不要手动维护第二份 ZIP 或只复制到 dist。
+从本目录执行 `npm test`，用合成 DOM 验证字段读取、页面预览交接以及 Firefox 和 Chromium 的扩展 API 调用路径。
+
+从仓库根目录执行 `npm run package --prefix extension/browser-field-labeler`。脚本使用 Python 3 标准库，生成 `governance/static/extensions/browser-field-labeler.zip` 和 `governance/static/extensions/browser-field-labeler-firefox.zip`。`npm run build --prefix web` 自动执行该步骤，将两个 ZIP 一起复制到 `web/dist/extensions/`。

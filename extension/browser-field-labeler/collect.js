@@ -1,5 +1,5 @@
 // This function is injected only on an explicit action. Keep it standalone:
-// chrome.scripting serializes its body, without this module's lexical scope.
+// WebExtensions scripting serializes its body without this module's lexical scope.
 export function collectCurrentPageFields() {
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 120)
   const secret = /password|passwd|secret|token|authorization|api.?key|credential|密码|密钥|口令/i
@@ -55,10 +55,10 @@ export function platformImportUrl(platformUrl, payload) {
   return url.href
 }
 
-export async function collectFromActiveTab(chromeApi) {
-  const [tab] = await chromeApi.tabs.query({ active: true, currentWindow: true })
+export async function collectFromActiveTab(extensionApi) {
+  const [tab] = await extensionApi.tabs.query({ active: true, currentWindow: true })
   if (!tab?.id || !/^https?:\/\//.test(tab.url || '')) throw new Error('请打开已授权的 HTTP 或 HTTPS 业务页面。')
-  const results = await chromeApi.scripting.executeScript({ target: { tabId: tab.id }, func: collectCurrentPageFields })
+  const results = await extensionApi.scripting.executeScript({ target: { tabId: tab.id }, func: collectCurrentPageFields })
   const payload = results[0]?.result
   if (!payload || !Array.isArray(payload.fields)) throw new Error('当前页无法读取字段，请确认页面授权。')
   return payload

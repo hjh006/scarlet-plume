@@ -27,3 +27,46 @@ test('handoff stays in hash, targets selected workspace and carries no session c
  assert.throws(()=>platformImportUrl('javascript:alert(1)',payload))
  assert.throws(()=>platformImportUrl('https://user:secret@platform.invalid/#/workspace/overview',payload))
 })
+
+test('popup reads and hands off through the active browser API namespace', async t => {
+  for (const namespace of ['browser', 'chrome']) {
+    await t.test(namespace, async () => {
+      class Element {
+        constructor() { this.dataset = {}; this.children = []; this.listeners = {} }
+        addEventListener(name, handler) { this.listeners[name] = handler }
+        append(...nodes) { this.children.push(...nodes) }
+        replaceChildren(...nodes) { this.children = nodes }
+        querySelectorAll() { return this.children.flatMap(label => label.children.filter(input => input.checked)) }
+      }
+      const elements = Object.fromEntries(['authorized', 'collect', 'status', 'scope', 'fields', 'preview', 'send', 'platform'].map(id => [id, new Element()]))
+      elements.platform.value = 'https://platform.invalid/#/workspace/overview'
+      const payload = { version: 1, page: { origin: 'https://synthetic.invalid', path: '/form' }, fields: [{ name: 'dept', label: '部门' }] }
+      const calls = []
+      const api = {
+        tabs: {
+          query: async () => { calls.push('query'); return [{ id: 4, url: 'https://synthetic.invalid/form' }] },
+          create: async ({ url }) => { calls.push(url) },
+        },
+        scripting: { executeScript: async () => { calls.push('execute'); return [{ result: payload }] } },
+      }
+      const previous = { document: globalThis.document, browser: globalThis.browser, chrome: globalThis.chrome }
+      try {
+        Object.assign(globalThis, { document: { getElementById: id => elements[id], createElement: () => new Element() }, chrome: undefined, browser: undefined, [namespace]: api })
+        await import(`./popup.js?namespace=${namespace}`)
+        await elements.collect.listeners.click()
+        assert.deepEqual(calls, [])
+        elements.authorized.checked = true
+        elements.authorized.listeners.change()
+        await elements.collect.listeners.click()
+        assert.equal(elements.preview.hidden, false)
+        await elements.send.listeners.click()
+        assert.deepEqual(calls.slice(0, 2), ['query', 'execute'])
+        assert.equal(calls[2], platformImportUrl(elements.platform.value, payload))
+        assert.equal(elements.preview.hidden, true)
+        assert.deepEqual(elements.fields.children, [])
+      } finally {
+        Object.assign(globalThis, previous)
+      }
+    })
+  }
+})

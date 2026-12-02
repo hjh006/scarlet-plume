@@ -1,4 +1,5 @@
 import { collectFromActiveTab, platformImportUrl } from './collect.js'
+const extensionApi = globalThis.browser ?? globalThis.chrome
 const el = id => document.getElementById(id)
 let payload
 el('authorized').addEventListener('change', () => { el('collect').disabled = !el('authorized').checked })
@@ -9,7 +10,7 @@ el('collect').addEventListener('click', async () => {
   el('preview').hidden = true
   payload = undefined
   try {
-    payload = await collectFromActiveTab(chrome)
+    payload = await collectFromActiveTab(extensionApi)
     el('scope').textContent = payload.page.origin + payload.page.path
     el('fields').replaceChildren()
     payload.fields.forEach((field, index) => {
@@ -30,7 +31,7 @@ el('send').addEventListener('click', async () => {
     const selected = [...el('fields').querySelectorAll('input:checked')].map(input => payload.fields[Number(input.dataset.index)])
     if (!selected.length) throw new Error('请选择至少一个可传递的字段标签。')
     const url = platformImportUrl(el('platform').value, { ...payload, fields: selected })
-    await chrome.tabs.create({ url })
+    await extensionApi.tabs.create({ url })
     payload = undefined; el('fields').replaceChildren(); el('preview').hidden = true
     el('status').textContent = '已打开平台预览，扩展中的临时数据已清除。'
   } catch (error) { el('status').textContent = error.message || '无法打开平台预览。' }
