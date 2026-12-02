@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaginationBar from './PaginationBar.vue'
 import {computed,nextTick,onMounted,onUnmounted,reactive,ref} from 'vue'
 import {ApiError,describeError,downloadFile,formatDate,request,workspacePath,type Workspace} from './api'
 import {gatewayDollars,gatewayCredentialActive,type GatewayConfiguration,type GatewayCredential} from './ai-gateway'
@@ -204,7 +205,11 @@ onUnmounted(()=>{statusReturnFocus=undefined;clearInterval(timer);controller.abo
         </table>
       </div>
       <p v-else-if="page && !loading && !pageError" class="empty-state">当前分页没有任务。任务登记不会自动执行模型或工具。</p>
-      <div v-if="page" class="ai-security-body ai-security-actions"><button class="button button-secondary" :disabled="loading || !history.length" @click="previousPage">上一页</button><button class="button button-secondary" :disabled="loading || !page.hasMore || !page.nextCursor" @click="loadPage(page.nextCursor,true)">下一页</button><span>第 {{ history.length+1 }} 页 · 本页 {{ page.items.length }} 条 · {{ formatDate(pageReadAt,true) }} 读取</span></div>
+      <PaginationBar v-if="page" label="Agent 任务分页"
+        :previous-disabled="loading || !history.length" :next-disabled="loading || !page.hasMore || !page.nextCursor"
+        @previous="previousPage" @next="loadPage(page.nextCursor,true)">
+        <strong>第 {{ history.length+1 }} 页</strong> · 本页 {{ page.items.length }} 条 · {{ formatDate(pageReadAt,true) }} 读取
+      </PaginationBar>
     </section>
 
     <section v-if="selectedId" class="panel">
@@ -244,7 +249,9 @@ onUnmounted(()=>{statusReturnFocus=undefined;clearInterval(timer);controller.abo
         <p v-if="stepsLoading" class="ai-security-body" role="status">正在读取步骤历史…</p><p v-if="stepsError" class="message message-error" role="alert">{{ stepsError }}{{ stepsPage?' 当前保留上次读取的步骤页。':'' }}</p>
         <div v-if="stepsPage?.items.length" class="table-scroll" role="region" aria-label="任务实际执行步骤" tabindex="0"><table class="data-table"><thead><tr><th scope="col">步骤与时间</th><th scope="col">目的端</th><th scope="col">阶段与类别</th><th scope="col">绑定证据</th></tr></thead><tbody><tr v-for="step in stepsPage.items" :key="step.id"><th scope="row">{{ step.stepId }}<time class="table-secondary table-date" :datetime="step.createdAt" :title="step.createdAt">{{ formatDate(step.createdAt) }}</time></th><td>{{ step.kind }} · {{ step.modelId || step.toolId || '资料检索' }}<span class="table-secondary">资料 {{ step.documentIds?.join('、') || '无' }}</span></td><td>{{ step.status==='admitted'?'已受理，终态待核对':step.status==='completed'?'步骤处理结束，效果需核对':step.status==='closed'?'已封存，保留原执行与费用事实':step.status }}<span class="table-secondary">{{ step.categories?.join('、') || '无已标记类别' }}</span></td><td class="mono">{{ step.stepDigest }}<span v-for="source in step.sourceEvidence || []" :key="source.documentId" class="table-secondary mono">{{ source.documentId }} · {{ source.version }} / {{ source.aclVersion }} · {{ source.contentDigest }}</span></td></tr></tbody></table></div>
         <p v-else-if="!stepsLoading && !stepsError" class="empty-state">当前步骤页没有记录。登记任务不表示执行点已经接入。</p>
-        <div v-if="stepsPage" class="ai-security-pagination"><button class="button button-secondary" :disabled="stepsLoading || !stepsHistory.length" @click="previousSteps">较新一页</button><button class="button button-secondary" :disabled="stepsLoading || !stepsPage.hasMore || !stepsPage.nextCursor" @click="loadSteps(stepsPage.nextCursor,true)">较早一页</button><p>第 {{ stepsHistory.length+1 }} 页 · 本页 {{ stepsPage.items.length }} 条 · {{ stepsPage.hasMore?'仍有较早步骤':'已到最早步骤' }}</p></div>
+        <PaginationBar v-if="stepsPage" label="任务步骤分页" previous-label="较新一页" next-label="较早一页"
+  :previous-disabled="stepsLoading || !stepsHistory.length" :next-disabled="stepsLoading || !stepsPage.hasMore || !stepsPage.nextCursor"
+  @previous="previousSteps" @next="loadSteps(stepsPage.nextCursor,true)"><strong>第 {{ stepsHistory.length+1 }} 页</strong> · 本页 {{ stepsPage.items.length }} 条 · {{ stepsPage.hasMore?'仍有较早步骤':'已到最早步骤' }}</PaginationBar>
         <p class="ai-security-body table-secondary">步骤 completed 是处理阶段记录，closed 是有终态证据的历史封存；两者均不证明客户端完整收取内容或独立安全效果，封存不会退还未知费用。请结合<a :href="home+'/ai-gateway?tab=audit'">调用审计</a>核对每次提供方尝试、输出阻断及未决费用。</p>
       </template>
     </section>
@@ -282,10 +289,23 @@ onUnmounted(()=>{statusReturnFocus=undefined;clearInterval(timer);controller.abo
 </template>
 
 <style scoped>
-.ai-gateway-task-link {min-height:44px;padding:6px 0;border:0;background:transparent;color:var(--accent);font:inherit;text-align:left;overflow-wrap:anywhere;cursor:pointer}
-.ai-gateway-task-link[aria-pressed="true"] {font-weight:700;text-decoration:underline}
-.ai-gateway-tasks .message {padding:14px 20px}
-.ai-gateway-tasks select[multiple] {min-height:120px}
+.ai-gateway-task-link {
+  min-height: var(--control-height);
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+.ai-gateway-task-link:hover:where(:not(:disabled,[aria-pressed="true"])) { color: var(--accent-hover); background: var(--surface); border-color: var(--control-hover); }
+.ai-gateway-task-link[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--control-hover); }
+.ai-gateway-task-link:disabled { color: var(--secondary); cursor: not-allowed; }
+.ai-gateway-tasks .message { --notice-padding-block: 14px; --notice-padding-inline: 20px; }
 .ai-gateway-tasks .data-table {min-width:800px}
 .ai-gateway-tasks .task-register {min-width:960px;table-layout:fixed}
 .task-register thead th:first-child {width:23%}
@@ -295,30 +315,30 @@ onUnmounted(()=>{statusReturnFocus=undefined;clearInterval(timer);controller.abo
 .task-register thead th:nth-child(5) {width:20%}
 .task-register td {overflow-wrap:anywhere}
 .task-register .ai-gateway-task-link {display:block;width:100%;font-weight:600}
-.task-cost {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;margin:0;min-width:160px;font-size:13px;font-variant-numeric:tabular-nums}
+.task-cost {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 16px;margin:0;min-width:160px;font-size:var(--type-meta);font-variant-numeric:tabular-nums}
 .task-cost dt {text-align:start;color:var(--secondary);font-weight:400}
 .task-cost dd {margin:0;text-align:end;white-space:nowrap}
 .task-detail-body {display:grid;gap:18px}
 .task-detail-body>p {margin:0}
 .task-overview {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:0}
 .task-overview>div {min-width:0}
-.task-overview dt {margin-bottom:8px;color:var(--secondary);font-size:13px}
+.task-overview dt {margin-bottom:8px;color:var(--secondary);font-size:var(--type-meta)}
 .task-overview dd {margin:0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.task-overview .table-secondary {display:block;margin-top:7px;font-size:13px;font-weight:400}
+.task-overview .table-secondary {display:block;margin-top:7px;font-size:var(--type-meta);font-weight:400}
 .task-end-actions {display:grid;gap:14px;padding:18px;border:1px solid var(--line);border-radius:8px;background:var(--surface-subtle)}
-.task-end-actions h3,.task-tool-scope h4 {margin:0;font-size:14px}
+.task-end-actions h3,.task-tool-scope h4 {margin:0;font-size:var(--type-card-title)}
 .task-end-actions p,.task-tool-scope>p {margin:6px 0 0}
 .task-end-buttons {display:flex;flex-wrap:wrap;gap:8px}
 .task-scope-disclosure {padding:4px 0;border-top:1px solid var(--line);min-width:0}
 .task-scope-disclosure>summary {padding:10px 0;color:var(--accent);font-weight:600;cursor:pointer}
-.task-scope-disclosure>summary .table-secondary {display:block;margin:4px 0 0;font-size:13px;font-weight:400;color:var(--secondary)}
+.task-scope-disclosure>summary .table-secondary {display:block;margin:4px 0 0;font-size:var(--type-meta);font-weight:400;color:var(--secondary)}
 .task-tool-scope {margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .task-tool-scope summary,.task-candidates summary {padding:10px 0;cursor:pointer;color:var(--accent)}
 .task-scope-scroll {max-height:260px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
 .task-exact-list {margin:0;padding:0 14px 0 44px}
 .task-exact-list li {padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .task-exact-list li:last-child {border-bottom:0}
-.task-exact-list code {white-space:pre-wrap;font-size:13px;line-height:1.7}
+.task-exact-list code {white-space:pre-wrap;font-size:var(--type-meta);line-height:1.7}
 .task-status-facts {display:grid;gap:0;margin:20px 0 0}
 .task-status-facts>div {display:grid;grid-template-columns:88px minmax(0,1fr);gap:16px;padding:14px 0;border-top:1px solid var(--line)}
 .task-status-facts dt {color:var(--secondary)}

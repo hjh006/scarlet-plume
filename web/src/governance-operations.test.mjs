@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { governanceActions, governanceCanEdit, governanceDraft, governanceIDs, governancePayload, governanceSourceURL } from './governance-operations.ts'
+import { governanceActions, governanceCanEdit, governanceDraft, governanceIDs, governanceIncidentSource, governancePayload, governanceSourceURL, verifyGovernanceIncidentSource } from './governance-operations.ts'
 
 function vendorDraft(){const draft=governanceDraft('vendor');Object.assign(draft,{title:'供应商范围复核',owner:'运营团队',checkIds:'12',evidenceIds:'23',regulationIds:['cn-network-data-2025'],applicability:'unknown',applicabilityReason:'实际处理关系待核定'});Object.assign(draft.details,{name:'供应商引用',processingScope:'已确认处理范围'});return draft}
 test('governance draft preserves unknown applicability and never fabricates evidence or receipt',()=>{
@@ -41,9 +41,10 @@ test('numeric scale zero stays explicit while absent scale remains absent',()=>{
   assert.equal(governancePayload(draft).details.minorData,false)
 })
 test('role affordances preserve independent review and immutable terminal states',()=>{
-  const record={kind:'consent',status:'in_review'}
+  const record={kind:'consent',status:'in_review',canReview:true}
   assert.deepEqual(governanceActions(record,'operator'),[])
   assert.deepEqual(governanceActions(record,'reviewer'),['approve','request_changes'])
+  assert.deepEqual(governanceActions({...record,canReview:false},'owner'),[])
   assert.equal(governanceCanEdit(record,'owner'),false)
   record.status='completed'
   assert.deepEqual(governanceActions(record,'operator'),['withdraw'])
@@ -58,4 +59,24 @@ test('reference parsing is bounded and external sources must use HTTPS',()=>{
   assert.equal(governanceSourceURL('javascript:alert(1)'),undefined)
   assert.equal(governanceSourceURL('http://example.com'),undefined)
   assert.equal(governanceSourceURL('https://example.com/rule'),'https://example.com/rule')
+})
+test('incident entry accepts one check and optional exact evidence ID',()=>{
+  const read=value=>governanceIncidentSource(new URLSearchParams(value))
+  assert.deepEqual(read('create=1&checkId=7'),{checkId:7,evidenceId:undefined})
+  assert.deepEqual(read('create=1&checkId=7&evidenceId=17'),{checkId:7,evidenceId:17})
+  for(const query of ['create=1','create=0&checkId=7','create=1&create=1&checkId=7','create=1&checkId=7&checkId=8','create=1&checkId=0','create=1&checkId=7&evidenceId=','create=1&checkId=7&evidenceId=9007199254740993']) {
+    assert.throws(()=>read(query),/入口无效|编号无效/)
+  }
+})
+test('incident source requires the checked ID, its exact activity and asset, and evidence owned by that check',()=>{
+  const scope={id:3,assetId:4}
+  const check={id:7,assetId:4,activity:{id:3},evidence:[{id:17}]}
+  const verify=(source,detail=check)=>verifyGovernanceIncidentSource(source,scope,detail)
+  verify({checkId:7,evidenceId:17})
+  verify({checkId:7},{...check,evidence:[]})
+  assert.throws(()=>verify({checkId:99}),/当前处理活动及资产/)
+  assert.throws(()=>verify({checkId:7},{...check,assetId:9}),/当前处理活动及资产/)
+  assert.throws(()=>verify({checkId:7},{...check,activity:{id:9}}),/当前处理活动及资产/)
+  assert.throws(()=>verify({checkId:7},{...check,activity:undefined}),/当前处理活动及资产/)
+  assert.throws(()=>verify({checkId:7,evidenceId:18}),/不属于来源检查/)
 })

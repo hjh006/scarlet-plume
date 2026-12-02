@@ -75,7 +75,6 @@ export const scenarios: ScenarioDefinition[] = [
       { label: '数据资产', page: 'assets', description: '查看资产台账与来源，选择本次治理涉及的实际资产。' },
       { label: '业务资产目录', page: 'asset-catalog', description: '查看业务归属、责任信息和来源记录，核对本次目录范围。' },
       { label: '分类分级', page: 'classification', description: '查看分类结果、采用标准和判定依据，选择需要核实的资产。' },
-      { label: '浏览器字段标注', page: 'capabilities?tab=browser', description: '核对授权当前页的标签、人工资产关联及真实契约同名候选。' },
       { label: '文件内容结果', page: 'classification?kind=file', description: '按真实文件资产筛选识别结果、候选规则和来源覆盖。' },
       { label: '数据流转', page: 'data-flows', description: '按实际服务、来源或引用查看已观测关系与历史快照。' },
     ],
@@ -94,7 +93,6 @@ export const scenarios: ScenarioDefinition[] = [
           { label: '数据资产', page: 'assets', description: '查看已登记资产及来源，必要时补充登记。' },
           { label: '业务资产目录', page: 'asset-catalog', description: '核对业务归属、责任团队、来源与人工确认。' },
           { label: '多源自动发现', page: 'discovery', description: '由技术人员接入来源并核对采集范围。' },
-          { label: '集成与导入', page: 'integrations', description: '查看接入能力，校验并导入已有采集清单。' },
         ],
         gap: '连接成功与采集覆盖分别核对；未接入或未观察到的数据仍需保留在盘点缺口中。',
       },
@@ -143,7 +141,6 @@ export const scenarios: ScenarioDefinition[] = [
         deliverables: ['已观测流向与业务说明', '保存安排、变更及待核实关系'],
         entries: [
           { label: '数据流转', page: 'data-flows', description: '查看来源依据、历史快照与请求调查。' },
-          { label: '接口生命周期', page: 'api-lifecycle', description: '核对契约、观测和接口变更。' },
           { label: '处理活动', page: 'activities', description: '核对用途、接收方、地域及保留安排。' },
         ],
         gap: '图谱仅覆盖已接入来源；当前平台不自动完成数据保存到期删除。',
@@ -402,16 +399,15 @@ export const scenarios: ScenarioDefinition[] = [
     label: 'AI 数据安全',
     icon: 'api-security',
     description: '检查 AI 输入、知识库、模型及工具的配置与数据风险，记录来源覆盖和复测结果。',
-    trigger: '采购外部 AI、接入知识库或 Agent、上线 AI 应用、对外发布内容。',
+    trigger: '接入模型、知识库或 Agent，或变更 AI 应用的使用范围与权限。',
     output: '检查结果、技术证据、整改建议与复测记录',
     views: [
-      { label: '生成内容标识核验', page: 'governance-ops?kind=labeling', description: '分别登记显式标识、隐式标识、导出产物摘要和外部核验证据。' },
       { label: 'AI 运行时与数据防护', page: 'ai-security?tab=evidence', description: '查看输入、输出、检索和工具链路的实际策略回执、来源及覆盖缺口。' },
       { label: 'AI 网关与供应商治理', page: 'ai-gateway', description: '配置模型应用授权、数据检查、预算、跨供应商切换和企业身份。' },
       { label: 'Agent 任务与委托', page: 'ai-gateway?tab=tasks', description: '核对任务范围、委托权限、预算和可翻页的步骤证据。' },
       { label: '数据外发与事件调查', page: 'capabilities?tab=data-security', description: '按实际来源核对外发通道、AI目的地、事件证据及处理记录。' },
-      { label: '处理活动', page: 'activities', description: '查看已有活动，选择实际 AI 使用业务并核对供应商与数据范围。' },
-      { label: '合规评估', page: 'assessments', description: '选择 AI 使用或其他实际适用的评估，核对采集配置与答复。' },
+      { label: 'AI 处理活动', page: 'activities?kind=ai', description: '核对 AI 使用业务、供应商与数据范围。' },
+      { label: 'AI 使用评估', page: 'assessments?kind=ai', description: '核对 AI 使用范围、采集配置、保护措施和证据缺口。' },
       { label: '数据流转', page: 'data-flows', description: '按实际服务与来源查看关系，核对 AI 使用涉及的已观测路径。' },
       { label: '运行时观测', page: 'api-security/runtime', description: '选择实际接入的服务与来源，查看接口观测、发现和覆盖限制。' },
     ],
@@ -428,8 +424,8 @@ export const scenarios: ScenarioDefinition[] = [
         deliverables: ['AI 使用范围与适用条件', 'AI 使用评估、证据与复核记录'],
         entries: [
           { label: 'AI 回归与历史证据', page: 'ai-security?tab=evaluations', description: '核对测试包、回归版本、发布候选和完整历史。' },
-          { label: '处理活动', page: 'activities', description: '登记或核对 AI 使用活动与供应商安排。' },
-          { label: '合规评估', page: 'assessments', description: '选择 AI 使用评估模板，核对事实、答复与缺口。' },
+          { label: 'AI 处理活动', page: 'activities?kind=ai', description: '登记或核对 AI 使用活动与供应商安排。' },
+          { label: 'AI 使用评估', page: 'assessments?kind=ai', description: '选择 AI 使用评估模板，核对事实、答复与缺口。' },
           { label: '检查与证据', page: 'checks', description: '核对保护措施及相关整改结果。' },
         ],
         gap: '内部使用 AI 不会自动等同于面向公众提供生成式 AI 服务；适用条件仍由实际角色与业务事实确定。',
@@ -463,7 +459,7 @@ export const scenarios: ScenarioDefinition[] = [
         ],
         deliverables: ['供应商条款与实际配置依据', '工具权限范围、授权测试及整改记录'],
         entries: [
-          { label: '处理活动', page: 'activities', description: '核对模型服务、接收地域、留存与保护措施。' },
+          { label: 'AI 处理活动', page: 'activities?kind=ai', description: '核对模型服务、接收地域、留存与保护措施。' },
           { label: 'Agent 与 MCP 策略', page: 'ai-security?tab=agent', description: '核对已发布工具动作、调用范围、批准与运行时拒绝证据。' },
           { label: '任务与委托', page: 'ai-gateway?tab=tasks', description: '管理实际任务权限与预算，核对完整步骤历史。' },
           { label: '模型与提供方', page: 'ai-gateway?tab=providers', description: '核对提供方、模型与数据用途条款配置。' },
@@ -492,7 +488,6 @@ export const scenarios: ScenarioDefinition[] = [
     ],
     sources: [
       { label: '生成式人工智能服务管理暂行办法（2023年公布）', url: 'https://www.cac.gov.cn/2023-07/13/c_1690898327029107.htm' },
-      { label: '人工智能生成合成内容标识办法（2025年公布）', url: 'https://www.cac.gov.cn/2025-03/14/c_1743654684782215.htm' },
     ],
   },
   {
@@ -592,12 +587,10 @@ export const scenarios: ScenarioDefinition[] = [
     trigger: '安全告警、异常访问、疑似泄露或其他事件线索。',
     output: '检查结果、技术证据、整改建议与复测记录',
     views: [
-      { label: '事件报告办理', page: 'governance-ops?kind=incident', description: '区分发现、知悉、初报与总结时点，按适用规则核对期限与真实回执。' },
       { label: '运营与处置', page: 'operations', description: '查看实际来源事件、风险与处置记录，选择需要调查的范围。' },
-      { label: 'API 安全', page: 'api-security', description: '选择实际契约扫描或运行时来源，核对接口发现及依据。' },
-      { label: 'API 主动验证', page: 'validation', description: '查看已批准范围的验证计划、运行结果与关联检查。' },
-      { label: '接口生命周期', page: 'api-lifecycle', description: '按实际服务与来源对照契约、观测及接口变化。' },
-      { label: '监管检查', page: 'checks', description: '核对相关发现的取证、整改、新复测与独立复核记录。' },
+      { label: 'API 契约检查', page: 'api-security', description: '核对已登记的接口契约与扫描发现。' },
+      { label: 'API 运行时观测', page: 'api-security/runtime', description: '按已接入的服务与来源核对接口观测、发现和覆盖范围。' },
+      { label: '检查与复核', page: 'checks', description: '核对相关发现的取证、整改、新复测与独立复核记录。' },
       { label: '具体值指纹溯源', page: 'capabilities?tab=value-search', description: '以客户侧生成的匿名指纹查询文件、运行时记录与显式转换关系。' },
       { label: '数据外发与事件调查', page: 'capabilities?tab=data-security', description: '核对终端、数据库和AI事件的脱敏来源、关联证据及人工研判。' },
       { label: '运营调查与周期报告', page: 'capabilities?tab=reports', description: '按服务、用户引用、IP和时间核对冻结报告与证据缺口。' },
@@ -609,16 +602,15 @@ export const scenarios: ScenarioDefinition[] = [
         summary: '读取所选范围的最新来源事实，对照已登记要求核查问题、证据缺口与整改建议。',
         requirements: [
           '核对来源、服务、接口、时间窗与实际信号，区分契约提示和运行时观测。',
-          '关联请求审计、关系依据和已批准测试，记录覆盖限制与未知项。',
+          '关联请求审计、关系依据和可核验的已有测试记录，保留覆盖限制。',
           '登记风险研判、责任与后续检查，不直接把单个信号认定为已证实漏洞。',
         ],
-        deliverables: ['来源与调查范围', '风险研判、授权测试及待核实事实'],
+        deliverables: ['来源与调查范围', '风险研判及待核实事实'],
         entries: [
           { label: '运行时观测', page: 'api-security/runtime', description: '核对已接入来源、发现及风险研判。' },
           { label: '请求审计', page: 'audit', description: '按来源与时间查看保留范围内的请求记录。' },
-          { label: 'API 主动验证', page: 'validation', description: '仅在已明确授权的计划与客户侧范围内验证。' },
         ],
-        gap: '主动验证目前仅覆盖受限计划与已登记测试范围；普通成功响应、无新告警或未检出不能单独证明风险消除。',
+        gap: '处置后需核对同来源和同目标范围的新观察、复测及独立复核。',
       },
       {
         id: 'response',
@@ -672,11 +664,16 @@ export const scenarios: ScenarioDefinition[] = [
         gap: '执行成功、来源未再发现和独立通过分别核验；缺少新来源证据时不能把风险显示为已经消除。',
       },
     ],
-    sources: [
-      { label: '国家网络安全事件报告管理办法（2025年公布）', url: 'https://www.cac.gov.cn/2025-09/15/c_1759583017717009.htm' },
-    ],
+    sources: [],
   },
 ]
+
+export const productScenarios = scenarios
+  .filter(scene => scene.id === 'ai' || scene.id === 'incident')
+  .map(scene => ({
+    ...scene,
+    tasks: scene.tasks.filter(task => task.id !== 'public-service' && task.id !== 'reporting'),
+  }))
 
 export function scenarioEntryPath(sceneID: string, page: string): string {
   const [path='',rawQuery='']=page.split('?')
@@ -692,20 +689,13 @@ export function scenarioOwnsPage(scene: ScenarioDefinition | undefined, page: st
 
 export function primaryScenarioForPage(page: string): ScenarioDefinition | undefined {
   const owners: Record<string, string> = {
-    assets: 'governance',
-    'asset-catalog': 'governance',
-    classification: 'governance',
-    'data-flows': 'governance',
-    activities: 'personal',
-    assessments: 'personal',
-    checks: 'domestic',
-    reports: 'domestic',
-    audit: 'domestic',
+    activities: 'ai',
+    assessments: 'ai',
+    checks: 'incident',
+    audit: 'incident',
     operations: 'incident',
     'api-security': 'incident',
-    validation: 'incident',
-    'api-lifecycle': 'incident',
   }
   const owner = owners[page.split(/[/?]/)[0]]
-  return scenarios.find(scene => scene.id === owner)
+  return productScenarios.find(scene => scene.id === owner)
 }

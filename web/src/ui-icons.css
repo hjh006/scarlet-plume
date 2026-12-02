@@ -1,0 +1,62 @@
+:root {
+  --ui-icon-atlas: url('./assets/ui-icons-dark.webp');
+  --ui-named-atlas: url('./assets/ui-named-icons-dark.webp');
+  --ui-flow-arrow-mask: var(--ui-icon-atlas) 100% 40% / 600% 600% no-repeat;
+}
+
+:root[data-theme="light"] {
+  --ui-icon-atlas: url('./assets/ui-icons-imagegen.webp');
+  --ui-named-atlas: url('./assets/ui-named-icons-light.webp');
+}
+
+.icon-raster {
+  --icon-image: var(--ui-icon-atlas);
+  --icon-sheet-size: 600% 600%;
+  display: inline-grid;
+  flex: none;
+  inline-size: 1.15em;
+  aspect-ratio: 1;
+  place-items: center;
+  vertical-align: middle;
+}
+
+.icon-named {
+  --icon-image: var(--ui-named-atlas);
+  --icon-sheet-size: 1200% 1100%;
+}
+
+.icon-raster[data-icon="host-protection"] {
+  --icon-image: url('./assets/host-protection-icon.webp');
+  --icon-sheet-size: contain;
+}
+
+.icon-glyph {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  --glyph-sprite: var(--icon-image) var(--icon-column) var(--icon-row) / var(--icon-sheet-size) no-repeat;
+  background: var(--glyph-sprite);
+}
+
+/* Keep the artwork's silhouette on filled actions, using the action's ink. */
+:is(.button-primary, .button-danger, .button.primary, .report-contents button.active) .icon-raster {
+  color: inherit;
+}
+:where(.button-primary, .button-danger, .button.primary, .report-contents button.active) .icon-glyph {
+  background: currentColor;
+  mask: var(--glyph-sprite);
+}
+
+@media (forced-colors: active) {
+  .icon-glyph {
+    forced-color-adjust: none;
+    background: CanvasText;
+    mask: var(--glyph-sprite);
+  }
+  @supports (forced-color-adjust: preserve-parent-color) {
+    .icon-glyph {
+      forced-color-adjust: preserve-parent-color;
+      background: currentColor;
+    }
+  }
+}

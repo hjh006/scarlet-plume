@@ -23,9 +23,15 @@ onBeforeUnmount(()=>{controller.abort();draft.value=null})
 </script>
 <template>
 <div class="annotation-panel">
-  <div class="panel-heading"><div><h2>业务页面字段标注</h2><p>用户主动授权当前页，采集可见字段标识，再明确关联实际资产。每次保存形成独立人工标注快照。</p></div><a class="button" href="/extensions/browser-field-labeler.zip" download>下载扩展源码 ZIP</a></div>
+  <div class="panel-heading">
+    <div><h2>业务页面字段标注</h2><p>用户主动授权当前页，采集可见字段标识，再明确关联实际资产。每次保存形成独立人工标注快照。</p></div>
+    <div class="annotation-downloads">
+      <a class="button button-secondary" href="/extensions/browser-field-labeler.zip" download>Chrome / Edge 扩展</a>
+      <a class="button button-secondary" href="/extensions/browser-field-labeler-firefox.zip" download>Firefox 临时安装包</a>
+    </div>
+  </div>
   <p v-if="error" class="message message-error" role="alert">{{error}}</p><p v-if="notice" class="message" role="status">{{notice}}</p>
-  <details class="annotation-help"><summary>授权与操作说明</summary><ol><li>解压源码，在Chrome或Edge扩展管理页选择“加载已解压的扩展程序”。仅使用activeTab与scripting，无全站访问权限。</li><li>在已获授权的业务页面打开表单或弹窗，点击扩展确认授权并读取当前可见字段。</li><li>逐项预览，粘贴已登录的平台工作区地址并前往平台。也可导入同格式JSON。</li><li>选择已登记资产（可选API或字段资产），核对人工标识与字段映射，再保存。</li></ol><p>不读取输入值、密码、页面正文或后台流量，不自动翻页，不按DOM推断血缘。跨域iframe、关闭弹窗和未渲染列表未覆盖。字段标签也可能包含业务信息，请在传递前核对。</p></details>
+  <details class="annotation-help"><summary>授权与操作说明</summary><ol><li>Chrome 或 Edge 解压后在扩展管理页选择“加载已解压的扩展程序”。Firefox 在 <code>about:debugging#/runtime/this-firefox</code> 选择 ZIP 临时加载，正式安装需要签名包。其他浏览器可在平台导入同格式 JSON。</li><li>在已获授权的业务页面打开表单或弹窗，点击扩展确认授权并读取当前可见字段。扩展使用当前页权限。</li><li>逐项预览，粘贴已登录的平台工作区地址并前往平台。也可导入同格式 JSON。</li><li>选择已登记资产（可选 API 或字段资产），核对人工标识与字段映射，再保存。</li></ol><p>不读取输入值、密码、页面正文或后台流量，不自动翻页，不按 DOM 推断血缘。跨域 iframe、关闭弹窗和未渲染列表未覆盖。字段标签也可能包含业务信息，请在传递前核对。</p></details>
   <form class="annotation-scope" @submit.prevent="findAssets"><label>查找实际资产<input v-model="query" type="search" maxlength="100" placeholder="资产名称或系统"></label><button class="button" type="submit">查询资产</button><label>关联资产<select v-model="assetId" :disabled="busy" @change="assetChanged"><option value="">请选择资产</option><option v-for="a in assets" :key="a.asset.id" :value="String(a.asset.id)">{{a.asset.name}} · {{a.catalog?.kind||a.asset.system}} · #{{a.asset.id}}</option></select></label><label v-if="canEdit" class="button annotation-upload">导入标签 JSON<input type="file" :disabled="busy" accept="application/json,.json" @change="fileChanged"></label></form>
   <section v-if="draft" class="panel annotation-preview"><div class="panel-heading"><div><h3>待保存标签 · {{draft.fields.length}}项</h3><p>页面路径可先清理；所有关联由当前用户明确确认。</p></div><div class="actions"><button class="button" :disabled="!assetId||busy||!canEdit" @click="match">匹配所选资产OpenAPI字段</button><button class="button" :disabled="busy" @click="draft=null;candidates=[]">取消导入</button></div></div>
     <form @submit.prevent="save"><div class="annotation-scope"><label>来源域名<input v-model="draft.page.origin" :disabled="busy" type="url" maxlength="240" required></label><label>页面路径（不含参数）<input v-model="draft.page.path" :disabled="busy" maxlength="400" required></label><label>页面说明<input v-model="draft.page.title" :disabled="busy" maxlength="120"></label></div>
@@ -37,5 +43,21 @@ onBeforeUnmount(()=>{controller.abort();draft.value=null})
 </div>
 </template>
 <style scoped>
-.annotation-panel{display:grid;gap:18px;min-width:0}.annotation-panel>.panel-heading{padding:0}.annotation-panel h2{font-size:18px}.annotation-panel h3{font-size:15px}.annotation-panel p{font-size:12px;line-height:1.8;color:var(--secondary)}.annotation-scope{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:16px 18px}.annotation-panel>.annotation-scope{padding:0}.annotation-scope label{display:grid;gap:7px;font-size:12px;flex:1;min-width:180px}.annotation-panel input:not([type=checkbox]),.annotation-panel select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--input-line);border-radius:6px;padding:9px 10px;min-width:0;max-width:100%}.annotation-upload{cursor:pointer;flex:none!important;min-width:0!important}.annotation-upload input{width:0;height:0;position:absolute;opacity:0}.annotation-upload:focus-within{outline:2px solid var(--accent);outline-offset:3px}.annotation-help{padding:14px 18px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:8px;font-size:12px;line-height:1.9}.annotation-help summary{cursor:pointer;font-weight:700;color:var(--ink)}.annotation-help ol{padding-left:20px}.annotation-panel table{border-collapse:collapse;width:100%;min-width:760px}.annotation-panel th,.annotation-panel td{text-align:left;padding:12px 14px;font-size:12px;border-bottom:1px solid var(--line);vertical-align:top}.annotation-panel th{font-weight:600}.annotation-panel th small,.annotation-panel td small{display:block;color:var(--secondary);font-size:11px;font-weight:400;margin-top:4px;overflow-wrap:anywhere}.annotation-panel td input{width:100%;min-width:120px}.annotation-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:14px;padding:15px 18px}.annotation-footer label{font-size:12px;display:flex;align-items:center;gap:8px;margin-right:auto}.annotation-digest{padding:0 18px 14px;overflow-wrap:anywhere}.annotation-panel a{color:var(--accent)}
+.annotation-downloads { display: flex; flex-wrap: wrap; gap: 8px; }
+.annotation-panel{display:grid;gap:18px;min-width:0}.annotation-panel>.panel-heading{padding:0}.annotation-panel h2{font-size:18px}.annotation-panel h3{font-size:15px}.annotation-panel p{font-size:12px;line-height:1.8;color:var(--secondary)}.annotation-scope{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:16px 18px}.annotation-panel>.annotation-scope{padding:0}.annotation-scope label{display:grid;gap:7px;font-size:var(--type-meta);flex:1;min-width:180px}.annotation-panel input:not([type=checkbox]),.annotation-panel select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--input-line);border-radius:6px;padding:9px 10px;min-width:0;max-width:100%}.annotation-upload{cursor:pointer;flex:none!important;min-width:0!important}.annotation-upload:focus-within{outline:2px solid var(--accent);outline-offset:3px}.annotation-help{padding:14px 18px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:8px;font-size:12px;line-height:1.9}.annotation-help summary{cursor:pointer;font-weight:700;color:var(--ink)}.annotation-help ol{padding-left:20px}.annotation-panel table{border-collapse:collapse;width:100%;min-width:760px}.annotation-panel th,.annotation-panel td{text-align:left;padding:12px 14px;font-size:12px;border-bottom:1px solid var(--line);vertical-align:top}.annotation-panel th{font-weight:600}.annotation-panel th small,.annotation-panel td small{display:block;color:var(--secondary);font-size:11px;font-weight:400;margin-top:4px;overflow-wrap:anywhere}.annotation-panel td input{width:100%;min-width:120px}.annotation-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:14px;padding:15px 18px}.annotation-footer label{font-size:var(--type-meta);display:flex;align-items:center;gap:8px;margin-right:auto}.annotation-digest{padding:0 18px 14px;overflow-wrap:anywhere}.annotation-panel a{color:var(--accent)}
+.annotation-upload { position: relative; }
+.annotation-panel .annotation-upload input[type='file'] {
+  position: absolute;
+  opacity: 0;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
 </style>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import PaginationBar from './PaginationBar.vue'
 import { ApiError, describeError, formatDate, mutationNeedsReadback, request, workspacePath } from './api'
 import { gatewayDollars, gatewayMicros } from './ai-gateway'
 
@@ -245,11 +246,11 @@ onUnmounted(() => abort.abort())
       </table>
     </div>
     <p v-else-if="page && !loading" class="empty-state">当前范围没有模型调用预留记录。</p>
-    <div v-if="page" class="ai-security-body ai-security-actions" role="group" aria-label="模型账单分页">
-      <button type="button" class="button button-secondary" :disabled="loading || saving || history.length === 0" @click="previous">较新一页</button>
-      <button type="button" class="button button-secondary" :disabled="loading || saving || !page.nextCursor" @click="next">较早一页</button>
-      <span>本页 {{ page.items.length }} 条调用</span>
-    </div>
+    <PaginationBar v-if="page" label="模型账单分页" previous-label="较新一页" next-label="较早一页"
+      :previous-disabled="loading || saving || history.length === 0"
+      :next-disabled="loading || saving || !page.nextCursor" @previous="previous" @next="next">
+      本页 {{ page.items.length }} 条调用
+    </PaginationBar>
     <form v-if="selected" class="ai-security-body" @submit.prevent="record">
       <h3>登记请求 {{ selected.requestId }} 的账单行</h3>
       <p>按原始账单核对调用与行号。登记后的行与调用一对一绑定。金额差异按 USD 账单与费率估算比较。</p>

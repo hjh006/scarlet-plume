@@ -15,6 +15,38 @@ export const securityEventCategoryLabels: Record<string, string> = {
   api: 'API 安全', data_leak: '数据泄露信号', access: '访问控制', config: '配置风险', malware: '恶意活动信号', backup: '备份安全', key: '密钥安全', custom: '自定义信号',
 }
 export const securityEventOutcomeLabels: Record<string, string> = { observed: '来源报告发现', cleared: '来源报告消除', activity: '来源活动审计' }
+const hostProtectionRuleLabels = new Map([
+  ['status:tampered', '主机防护状态疑似篡改'],
+  ['status:lsm-off', '内核安全模块未启用'],
+  ['status:degraded', '主机防护降级'],
+  ['kernel-obs.priv', '内核凭据异常'],
+  ['kernel-obs.file', '监测到文件以写入模式打开'],
+])
+
+export function securityEventRuleLabel(rule: string) {
+  if (!rule.startsWith('shirudo:')) return rule
+  return hostProtectionRuleLabels.get(rule.slice('shirudo:'.length)) ?? '主机防护信号'
+}
+
+export function securityEventReferenceLabel(reference: string) {
+  return /^shirudo:(?:status|kernel-obs):([a-f0-9]{64})$/.exec(reference)?.[1] ?? reference
+}
+
+export function securityEventCheckNote(note: string) {
+  return note.replace(
+    /^(外部安全信号：)(shirudo:[\w.:-]+)(。该结果为已授权来源的声明，需结合范围和证据复核。)$/,
+    (_, intro: string, rule: string, end: string) => intro + securityEventRuleLabel(rule) + end,
+  )
+}
+
+export function securityEventEvidenceSummary(evidence: { sourceRecord: string; summary: string }) {
+  if (!/^operations-event:[1-9]\d*$/.test(evidence.sourceRecord)) return evidence.summary
+  return evidence.summary.replace(
+    /^(来源声明 .* · 规则 )(shirudo:[\w.:-]+)( · 类别 )/,
+    (_, intro: string, rule: string, next: string) => intro + securityEventRuleLabel(rule) + next,
+  )
+}
+
 export const operationsSeverityLabels: Record<string, string> = { low: '低', medium: '中', high: '高', critical: '严重' }
 export interface OperationsSecurityEvent {
   id: number; sourceId: number; source: string; eventId: string; observedAt: string

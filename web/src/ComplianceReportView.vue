@@ -1,52 +1,40 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { activityKindLabels, type Activity, type ActivityPage } from './activity'
-import { ApiError, describeError, downloadFile, formatDate, request, workspacePath, type Workspace } from './api'
-import { checkStatusLabels, eventLabels, type Check, type CheckEvent, type Evidence } from './workflow'
+import type { Activity } from './activity'
+import { ApiError, describeError, formatDate, request, workspacePath, type Workspace } from './api'
+import { checkStatusLabels, evidenceKindLabels, eventLabels, type Check, type CheckEvent, type Evidence } from './workflow'
 import { postgresAssessmentLabels, postgresAssessmentReasons, postgresPublicSelect, type PostgresEvidence } from './postgresql'
-import type { ReportCounts, ReportDataFlows, ReportIdentification, ReportSource, ReportCatalogDiscovery, ReportOperations, ReportAssessmentReferences } from './reports'
+import type { ReportCounts, ReportOperations, ReportGovernanceReferences, ReportAIRuntimeReceipt } from './reports'
 import Icon from './Icon.vue'
 import Brand from './Brand.vue'
-import CatalogAssessmentEvidence from './CatalogAssessmentEvidence.vue'
-import { assessmentKinds, assessmentStatuses } from './assessments'
 import RuntimeDetectionFacts from './RuntimeDetectionFacts.vue'
-import { controlKindLabels, controlStatusLabels, controlResultLabel, controlEventLabels, securityEventCategoryLabels, securityEventOutcomeLabels, operationsSeverityLabels } from './security-operations'
+import { controlKindLabels, controlStatusLabels, controlResultLabel, controlEventLabels, securityEventCategoryLabels, securityEventOutcomeLabels, securityEventRuleLabel, operationsSeverityLabels } from './security-operations'
 import { runtimeRuleLabels, type RuntimeFinding } from './runtime-findings'
 import ClassificationEvaluation from './ClassificationEvaluation.vue'
 import type { ClassificationRecord } from './classification-standards'
-import reportEvidencePack from './assets/scenario-evidence-pack.webp'
-import { dataFlowWarning } from './data-flows'
+import { governanceStatuses } from './governance-operations'
+import { useScenarioContext } from './scenario-context'
+import { aiDecisionLabel } from './ai-security'
 
 interface ComplianceReport {
   generatedAt: string
-  scope: { activityId?: number; activityName?: string; source?: ReportSource }
+  scope: { activityId: number; activityName: string; activity?: Activity }
   counts: ReportCounts
-  identification?: ReportIdentification
-  dataFlows?: ReportDataFlows
-  catalogDiscovery?: ReportCatalogDiscovery
   operations?: ReportOperations
-  assessmentReferences?: ReportAssessmentReferences
-  checks: { check: Check; evidence: Evidence[]; events: CheckEvent[]; automaticEvaluation?: PostgresEvidence; classification?: ClassificationRecord; runtimeFinding?: RuntimeFinding }[]
+  governanceReferences?: ReportGovernanceReferences
+  checks: { check: Check; evidence: Evidence[]; events: CheckEvent[]; automaticEvaluation?: PostgresEvidence; classification?: ClassificationRecord; runtimeFinding?: RuntimeFinding; aiRuntimeReceipts?: ReportAIRuntimeReceipt[] }[]
 }
 
-const props = defineProps<{ workspace: Workspace; activityContext?: string; archiveId?: string }>()
+const props = defineProps<{ workspace: Workspace; activityContext?: string }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
-const home = `#/${encodeURIComponent(props.workspace.slug)}`
-const apiUrl = workspacePath(props.workspace.slug)
-const reportUrl = props.archiveId
-  ? apiUrl + '/reports/archives/' + encodeURIComponent(props.archiveId)
-  : apiUrl + '/reports/compliance'
-const activityId = ref(props.activityContext ?? '')
-const activities = ref<Activity[]>([])
-const activityCursor = ref<number | null>(null)
-const activityLoading = ref(false)
-const activityError = ref('')
+const { href } = useScenarioContext(props.workspace.slug)
+const reportUrl = workspacePath(props.workspace.slug) + '/reports/compliance'
+const activityContext = props.activityContext ?? ''
+const activityId = Number(activityContext)
+const validActivity = /^[1-9]\d*$/.test(activityContext) && Number.isSafeInteger(activityId)
 const report = ref<ComplianceReport | null>(null)
 const loading = ref(true)
 const errorMessage = ref('')
-const exportError = ref('')
-const exporting = ref<'html' | 'json' | ''>('')
-const catalogLimit=ref(20)
 const active = new AbortController()
 const counts = [
   { key: 'total', label: '检查总数' },
@@ -59,22 +47,24 @@ const counts = [
 const activeSection=ref('report-scope-title')
 const chapters=computed(()=>[
  {id:'report-scope-title',label:'范围与采用依据',available:true},
- {id:'report-identification-title',label:'来源与识别',available:!!report.value?.identification},
- {id:'report-catalog-title',label:'目录与分类证据',available:!!report.value?.catalogDiscovery},
  {id:'report-operations-title',label:'整改与来源复测',available:!!report.value?.operations},
  {id:'report-runtime-facts-title',label:'运行时来源事实',available:reportChecks.value.some(entry=>entry.runtimeFinding?.detection)},
  {id:'report-results-title',label:'检查与独立复核',available:!!report.value},
- {id:'report-assessment-refs-title',label:'专项评估引用',available:!!report.value?.assessmentReferences},
- {id:'report-flows-title',label:'数据关系依据',available:!!report.value?.dataFlows},
+ {id:'report-ai-incident-title',label:'AI 事件处置与复测',available:!!report.value},
 ])
-const reportQuery = computed(() => activityId.value ? '?activityId=' + encodeURIComponent(activityId.value) : '')
-const activityMissing = computed(() => activityId.value && !activities.value.some(item => String(item.id) === activityId.value))
 const reportChecks = computed(() => report.value?.checks.map(entry => ({
   ...entry, postgresEvidence: entry.evidence.find(evidence => evidence.postgres)?.postgres,
-  evaluation: props.archiveId ? entry.automaticEvaluation : entry.evidence.find(evidence => evidence.postgres?.assessment)?.postgres,
+  evaluation: entry.evidence.find(evidence => evidence.postgres?.assessment)?.postgres,
   automaticSnapshot: entry.automaticEvaluation?.classification ?? entry.classification?.automatic ??
     entry.evidence.find(evidence => evidence.postgres?.classification)?.postgres?.classification,
 })) ?? [])
+const aiIncidentChecks = computed(() => reportChecks.value.filter(entry => entry.aiRuntimeReceipts?.length))
+const aiIncidents = computed(() => report.value?.governanceReferences?.items.filter(entry => entry.kind === 'incident') ?? [])
+const receiptStage: Record<string, string> = { decision:'策略决策', prepared:'执行准备', completed:'执行结束' }
+const receiptExecution: Record<string, string> = {
+  not_attempted:'未发起执行', succeeded:'来源报告执行成功', failed:'来源报告执行失败',
+  blocked_output:'输出已阻止', unknown:'执行状态未知',
+}
 
 // A page margin belongs to the printed document, so keep its stylesheet in
 // this report component and derive every repeated label from the loaded report.
@@ -84,15 +74,13 @@ function printContent(value: string) {
 const printMarginStyles = computed(() => {
   if (!report.value) return ''
   const scope = report.value.scope
-  const range = scope.activityName ? '处理活动：' + scope.activityName
-    : scope.source ? '采集来源：' + scope.source.source : '整个工作区'
-  const mode = props.archiveId ? '历史采用快照' : '当前范围预览'
+  const name = scope.activityName || '活动 #' + scope.activityId
   const generated = new Date(report.value.generatedAt)
   const generatedAt = Number.isFinite(generated.valueOf())
     ? generated.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }) + '（北京时间）'
     : '未知'
-  const heading = mode + ' · ' + props.workspace.name + ' / ' + range
-  const timestamp = (props.archiveId ? '归档生成于 ' : '本次预览生成于 ') + generatedAt
+  const heading = 'AI 活动报告 · ' + props.workspace.name + ' / ' + name
+  const timestamp = '本次预览生成于 ' + generatedAt
   return `@media print { @page {
     size: A4; margin: 19mm 12mm 18mm;
     @top-left { content: ${printContent(heading)}; width: 186mm; font-family: "Source Han Sans SC", "Noto Sans CJK SC", sans-serif; font-size: 8pt; line-height: 1.35; color: #536780; text-align: left; vertical-align: bottom; padding-bottom: 4mm; }
@@ -115,31 +103,25 @@ function errorText(error: unknown) {
   return describeError(error)
 }
 
-async function loadActivities(append = false) {
-  if (activityLoading.value) return
-  activityLoading.value = true
-  activityError.value = ''
-  try {
-    const query = append && activityCursor.value !== null ? '?before=' + activityCursor.value : ''
-    const page = await request<ActivityPage>(apiUrl + '/activities' + query, { signal: active.signal })
-    if (active.signal.aborted) return
-    activities.value = append ? [...activities.value, ...page.items] : page.items
-    activityCursor.value = page.nextCursor ?? null
-  } catch (error) {
-    activityError.value = errorText(error)
-  } finally {
-    activityLoading.value = false
-  }
-}
-
 async function loadReport() {
   loading.value = true
   errorMessage.value = ''
-  exportError.value = ''
   report.value = null
-  activeSection.value='report-scope-title'
+  activeSection.value = 'report-scope-title'
   try {
-    report.value = await request<ComplianceReport>(reportUrl + reportQuery.value, { signal: active.signal })
+    if (!validActivity) {
+      errorMessage.value = '请从具体的处理活动进入报告。'
+      return
+    }
+    const result = await request<ComplianceReport>(reportUrl + '?' + new URLSearchParams({
+      activityId: activityContext,
+    }), { signal: active.signal })
+    if (active.signal.aborted) return
+    if (result.scope?.activityId !== activityId || result.scope.activity?.id !== activityId) {
+      errorMessage.value = '无法核对报告返回的处理活动，请返回活动后重新进入。'
+      return
+    }
+    report.value = result
   } catch (error) {
     errorMessage.value = errorText(error)
   } finally {
@@ -158,33 +140,23 @@ async function scrollSection(id: string) {
 }
 function printReport() { window.print() }
 
-function setScope() {
-  window.location.hash = home + '/reports' + (activityId.value ? '/' + encodeURIComponent(activityId.value) : '')
+function relatedHref(page: string, activity: number | string | undefined, asset?: number | string) {
+  return href(page, { activityId: activity ? String(activity) : '', assetId: asset ? String(asset) : '' })
 }
-
+function receiptHref(receipt: ReportAIRuntimeReceipt) {
+  const scope = report.value?.scope
+  if (!scope || !receipt.applicationId || !receipt.catalogDigest) return undefined
+  const query = new URLSearchParams({
+    tab: 'evidence', applicationId: receipt.applicationId, catalogDigest: receipt.catalogDigest,
+  })
+  return relatedHref('ai-security?' + query, scope.activityId, scope.activity?.assetId)
+}
 function latestDecision(events: CheckEvent[]) {
   return events.find(event => event.action === 'verified' || event.action === 'changes')
 }
 
-async function download(format: 'html' | 'json') {
-  if (exporting.value || !report.value || loading.value) return
-  exporting.value = format
-  exportError.value = ''
-  try {
-    const params = new URLSearchParams({ format })
-    if (activityId.value) params.set('activityId', activityId.value)
-    const scope = props.archiveId ? '-archive-' + props.archiveId : activityId.value ? '-activity-' + activityId.value : ''
-    await downloadFile(reportUrl + '/export?' + params, 'scarlet-plume-compliance' + scope + '.' + format, active.signal)
-  } catch (error) {
-    exportError.value = errorText(error)
-  } finally {
-    exporting.value = ''
-  }
-}
-
 onMounted(() => {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, printStyleSheet]
-  if (!props.archiveId) void loadActivities()
   void loadReport()
 })
 onBeforeUnmount(() => {
@@ -194,55 +166,29 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <a v-if="archiveId" class="back-link" :href="home + '/reports/archives'"><Icon name="back" />返回自动报告归档</a>
   <header class="page-header">
     <div>
-      <h1>{{ archiveId ? '冻结归档采用了哪些证据？' : '报告采用了什么，还缺什么？' }}</h1>
-      <p>{{ archiveId ? '查看采集时保存的数据识别、自动检查和工作流记录。' : '按工作区或处理活动汇总检查、证据、整改复测与复核结果。' }}</p>
+      <h1>AI 活动报告</h1>
+      <p>汇总本活动关联的 AI 事件、检查证据、整改复测和运行回执。</p>
     </div>
     <div class="page-actions">
-      <a v-if="!archiveId" class="button button-secondary" :href="home + '/reports/archives'">自动报告归档</a>
-
+      <a v-if="report" class="button button-secondary" :href="relatedHref('activities/'+report.scope.activityId, report.scope.activityId, report.scope.activity?.assetId)">查看处理活动</a>
+      <button type="button" class="button button-secondary" :disabled="loading || !validActivity" @click="loadReport">刷新报告</button>
     </div>
   </header>
-  <p v-if="exportError" class="message message-error page-feedback" role="alert">{{ exportError }}</p>
   <div class="report-workbench">
     <nav class="panel report-contents" aria-label="报告目录"><strong><Icon name="reports"/>报告目录</strong><button v-for="chapter in chapters.filter(c=>c.available)" :key="chapter.id" type="button" :class="{active:activeSection===chapter.id}" :aria-current="activeSection===chapter.id?'page':undefined" @click="scrollSection(chapter.id)"><Icon name="reports"/>{{chapter.label}}</button></nav>
-    <article class="report-document"><header class="report-document-header"><div class="report-print-brand"><Brand /></div><h2>数据安全技术检查报告</h2><p>{{report?.scope.activityName || workspace.name}} · {{archiveId ? '历史采用快照' : '当前范围预览'}}<template v-if="report"> · {{formatDate(report.generatedAt)}}</template></p></header>
+    <article class="report-document"><header class="report-document-header"><div class="report-print-brand"><Brand /></div><h2>AI 活动报告</h2><p>{{report?.scope.activityName || (validActivity ? '活动 #'+activityId : '请选择处理活动')}}<template v-if="report"> · {{formatDate(report.generatedAt)}}</template></p></header>
   <section class="panel report-scope" aria-labelledby="report-scope-title" :class="{'report-chapter-active':activeSection==='report-scope-title'}" :aria-busy="loading">
     <div class="panel-heading">
       <div>
         <h2 id="report-scope-title">报告范围</h2>
-        <p>{{ archiveId ? '汇总此来源在本次采集范围内关联的检查。已验证表示该检查已通过独立复核。' : '仅汇总已创建的检查。未选用的模板项未评估，已验证表示该检查通过了独立复核。' }}</p>
+        <p>按本活动已创建的检查汇总。已验证的检查已通过独立复核。</p>
       </div>
-    </div>
-    <div v-if="!archiveId" class="filter-bar">
-      <label for="report-activity">处理活动</label>
-      <select id="report-activity" v-model="activityId" :disabled="loading || Boolean(exporting)" @change="setScope">
-        <option value="">整个工作区</option>
-        <option v-if="activityMissing" :value="activityId">{{ report?.scope.activityName || '活动 #' + activityId }}</option>
-        <option v-for="activity in activities" :key="activity.id" :value="String(activity.id)">
-          {{ activity.name }} · {{ activityKindLabels[activity.kind] }}
-        </option>
-      </select>
-      <button v-if="activityCursor !== null" type="button" class="button button-secondary"
-              :disabled="activityLoading || Boolean(exporting)" @click="loadActivities(true)">加载更多活动</button>
-      <button type="button" class="button button-secondary" :disabled="loading || Boolean(exporting)" @click="loadReport">
-        刷新预览
-      </button>
-    </div>
-    <div v-if="activityError" class="empty-state">
-      <p role="alert">{{ activityError }}</p>
-      <button type="button" class="button button-secondary" @click="loadActivities()">重新读取活动</button>
     </div>
     <p v-if="errorMessage" class="message message-error report-feedback" role="alert">{{ errorMessage }}</p>
     <p v-else-if="loading" class="empty-state" role="status">正在汇总检查结果…</p>
     <template v-else-if="report">
-      <dl v-if="report.scope.source" class="detail-list">
-        <div><dt>采集来源</dt><dd>{{ report.scope.source.source }} · 任务 #{{ report.scope.source.jobId }}</dd></div>
-        <div><dt>采集批次</dt><dd class="mono">{{ report.scope.source.runId }}</dd></div>
-        <div><dt>观察时间</dt><dd><time :datetime="report.scope.source.observedAt">{{ formatDate(report.scope.source.observedAt) }}</time></dd></div>
-      </dl>
       <dl class="report-counts">
         <div v-for="entry in counts" :key="entry.key"><dt>{{ entry.label }}</dt><dd>{{ report.counts[entry.key] }}</dd></div>
       </dl>
@@ -251,31 +197,46 @@ onBeforeUnmount(() => {
         {{ report.counts.retests }} 条复测 · {{ report.counts.reviews }} 次复核
       </p>
       <p class="report-timestamp">
-        {{ archiveId ? '自动归档于' : '预览生成于' }} <time :datetime="report.generatedAt">{{ formatDate(report.generatedAt) }}</time>。
-        {{ archiveId ? '导出使用本次归档的数据，可用浏览器打印 HTML。' : '导出时重新汇总，可用浏览器打印 HTML。' }}
+        生成于 <time :datetime="report.generatedAt">{{ formatDate(report.generatedAt) }}</time>。
       </p>
     </template>
   </section>
-  <section v-if="report?.identification" class="panel report-results" aria-labelledby="report-identification-title" :class="{'report-chapter-active':activeSection==='report-identification-title'}">
+  <section v-if="report" class="panel report-results" aria-labelledby="report-ai-incident-title" :class="{'report-chapter-active':activeSection==='report-ai-incident-title'}">
     <div class="panel-heading">
-      <div><h2 id="report-identification-title">数据自动识别</h2><p>汇总元数据及授权范围内的受限格式统计，具体方法与覆盖范围见证据。</p></div>
+      <div><h2 id="report-ai-incident-title">AI 事件处置与复测</h2><p>核对事件报告、整改复测与其关联的运行回执。</p></div>
+      <a class="table-link" :href="relatedHref('governance-ops?kind=incident', report.scope.activityId, report.scope.activity?.assetId)">查看事件报告</a>
     </div>
-    <dl class="report-counts">
-      <div><dt>采集表数</dt><dd>{{ report.identification.tables }}</dd></div>
-      <div><dt>字段总数</dt><dd>{{ report.identification.columns }}</dd></div>
-      <div><dt>疑似敏感字段</dt><dd>{{ report.identification.sensitiveCandidates }}</dd></div>
-      <div><dt>含疑似敏感字段的表</dt><dd>{{ report.identification.tablesWithCandidates }}</dd></div>
-      <div><dt>PUBLIC SELECT 授权表数</dt><dd>{{ report.identification.publicTableSelect }}</dd></div>
-      <div><dt>PUBLIC SELECT 授权字段数</dt><dd>{{ report.identification.publicColumnSelect }}</dd></div>
-    </dl>
+    <p v-if="report.governanceReferences?.truncated" class="message">关联记录达到报告读取上限。完整事件列表见本活动的事件报告。</p>
+    <p v-if="!aiIncidents.length && !aiIncidentChecks.length" class="empty-state">当前报告暂无关联的事件或运行回执。</p>
+    <article v-for="incident in aiIncidents" :key="'incident-'+incident.id">
+      <h3><a class="table-link" :href="relatedHref('governance-ops/'+incident.id+'?kind=incident', report.scope.activityId, report.scope.activity?.assetId)">事件报告 #{{ incident.id }} · {{ incident.title }}</a></h3>
+      <p>{{ governanceStatuses[incident.status] || incident.status }} · 修订 v{{ incident.revision }}</p>
+      <p v-if="!incident.checks?.length" class="table-secondary">尚未关联检查。</p>
+      <ul v-else class="report-closure-links">
+        <li v-for="check in incident.checks" :key="check.id">
+          <a :href="relatedHref('checks/'+check.id, report.scope.activityId, report.scope.activity?.assetId)">关联检查 #{{ check.id }} · {{ check.code }}</a> · {{ checkStatusLabels[check.status] }}
+        </li>
+      </ul>
+    </article>
+    <article v-for="entry in aiIncidentChecks" :key="'check-'+entry.check.id">
+      <h3><a class="table-link" :href="relatedHref('checks/'+entry.check.id, report.scope.activityId, report.scope.activity?.assetId)">检查 #{{ entry.check.id }} · {{ entry.check.requirement.code }}</a></h3>
+      <p>{{ checkStatusLabels[entry.check.status] }} · {{ entry.evidence.filter(item=>item.kind==='remediation').length }} 条整改 · {{ entry.evidence.filter(item=>item.kind==='retest').length }} 条复测</p>
+      <p v-if="latestDecision(entry.events)" class="table-secondary">{{ eventLabels[latestDecision(entry.events)!.action] }} · {{ latestDecision(entry.events)!.actor }} · {{ formatDate(latestDecision(entry.events)!.createdAt) }}</p>
+      <ul class="report-closure-links">
+        <li v-for="receipt in entry.aiRuntimeReceipts" :key="receipt.evidenceId">
+          运行回执 #{{ receipt.id }} · {{ evidenceKindLabels[receipt.evidenceKind] }} · 证据 #{{ receipt.evidenceId }}
+          <span class="table-secondary">{{ receiptStage[receipt.stage] || receipt.stage }} · {{ aiDecisionLabel({outcome:receipt.outcome}) }} · {{ receiptExecution[receipt.executionStatus] || receipt.executionStatus }}</span>
+          <span v-if="receipt.stoppedGatewayTaskId" class="table-secondary">网关任务 {{ receipt.stoppedGatewayTaskId }} 已停止 · {{ formatDate(receipt.gatewayTaskStoppedAt || '', true) }}</span>
+          <span v-if="receipt.gatewayCredentialId" class="table-secondary">网关凭据 #{{ receipt.gatewayCredentialId }} 已撤销 · {{ formatDate(receipt.gatewayCredentialRevokedAt || '', true) }}</span>
+          <a v-if="receiptHref(receipt)" :href="receiptHref(receipt)">查看此应用版本的运行回执</a>
+        </li>
+      </ul>
+    </article>
   </section>
-
-  <section v-if="report?.assessmentReferences" class="panel report-results" aria-labelledby="report-assessment-refs-title" :class="{'report-chapter-active':activeSection==='report-assessment-refs-title'}"><div class="panel-heading"><div><h2 id="report-assessment-refs-title">关联活动的专项评估引用</h2><p>{{report.assessmentReferences.basis}}</p></div></div><p v-if="report.assessmentReferences.truncated">最多展示200项引用，请在专项评估中核对完整范围。</p><ul><li v-for="assessment in report.assessmentReferences.items" :key="assessment.id"><a :href="home+'/assessments/'+assessment.id">#{{assessment.id}} · {{assessment.title}}</a> · {{assessmentKinds[assessment.kind]||assessment.kind}} · {{assessmentStatuses[assessment.status]||assessment.status}} · 模板#{{assessment.templateRevisionId}} · 修订v{{assessment.revision}} · {{formatDate(assessment.updatedAt)}}<span v-if="assessment.stale||assessment.reassessmentPending"> · 已标记需要重评</span></li></ul></section>
-
   <section v-if="report?.operations" class="panel report-results" aria-labelledby="report-operations-title" :class="{'report-chapter-active':activeSection==='report-operations-title'}">
     <div class="panel-heading"><div><h2 id="report-operations-title">关联安全运营与处置回执</h2><p>{{report.operations.scope}}</p></div><span>{{formatDate(report.operations.capturedAt)}}</span></div>
-    <article v-for="action in report.operations.controls" :key="action.id"><h3>处置 #{{action.id}} · {{controlKindLabels[action.kind]}} · {{controlStatusLabels[action.status]||action.status}}</h3><p>检查 #{{action.checkId}} · 修订 v{{action.revision}} · 申请人 {{action.actor}} · 审批人 {{action.approvedBy||'尚未审批'}} · 到期 {{formatDate(action.expiresAt)}}</p><p>{{action.spec.service}} {{action.spec.method}} {{action.spec.route}}<span v-if="action.spec.database">{{action.spec.database}} / {{action.spec.schema}} / {{action.spec.table}} / {{action.spec.role}}</span></p><p>{{action.reason}}</p><p v-if="action.result">执行回执：{{controlResultLabel(action.result.code)}} · {{action.result.success?'来源报告成功':'来源报告失败'}} · {{formatDate(action.result.observedAt)}}</p><ul v-if="action.events?.length"><li v-for="(event,index) in action.events" :key="index">{{controlEventLabels[event.action]||event.action}} · {{event.actor}} · {{formatDate(event.createdAt)}} · {{event.note}}</li></ul></article>
-    <div v-if="report.operations.securityEvents.length" class="table-scroll" role="region" tabindex="0" aria-label="报告采用的安全事件"><table class="data-table"><thead><tr><th scope="col">关联检查 / 来源</th><th scope="col">类别 / 规则</th><th scope="col">来源结果</th><th scope="col">来源窗口统计</th></tr></thead><tbody><tr v-for="event in report.operations.securityEvents" :key="event.id"><td>检查 #{{event.checkId}} · {{event.source}}</td><td>{{securityEventCategoryLabels[event.category]||event.category}} · {{event.rule}} · {{operationsSeverityLabels[event.severity]||event.severity}}</td><td>{{securityEventOutcomeLabels[event.outcome]||event.outcome}} · {{formatDate(event.observedAt)}}</td><td>{{event.count}} 次 / {{event.windowSeconds}} 秒（来源统计口径）</td></tr></tbody></table></div>
+    <article v-for="action in report.operations.controls" :key="action.id"><h3><a class="table-link" :href="relatedHref('operations/'+action.id, report.scope.activityId, report.scope.activity?.assetId)">处置 #{{action.id}}</a> · {{controlKindLabels[action.kind]}} · {{controlStatusLabels[action.status]||action.status}}</h3><p>检查 #{{action.checkId}} · 修订 v{{action.revision}} · 申请人 {{action.actor}} · 审批人 {{action.approvedBy||'尚未审批'}} · 到期 {{formatDate(action.expiresAt)}}</p><p>{{action.spec.service}} {{action.spec.method}} {{action.spec.route}}<span v-if="action.spec.database">{{action.spec.database}} / {{action.spec.schema}} / {{action.spec.table}} / {{action.spec.role}}</span></p><p>{{action.reason}}</p><p v-if="action.result">执行回执：{{controlResultLabel(action.result.code)}} · {{action.result.success?'来源报告成功':'来源报告失败'}} · {{formatDate(action.result.observedAt)}}</p><ul v-if="action.events?.length"><li v-for="(event,index) in action.events" :key="index">{{controlEventLabels[event.action]||event.action}} · {{event.actor}} · {{formatDate(event.createdAt)}} · {{event.note}}</li></ul></article>
+    <div v-if="report.operations.securityEvents.length" class="table-scroll" role="region" tabindex="0" aria-label="报告采用的安全事件"><table class="data-table"><thead><tr><th scope="col">关联检查 / 来源</th><th scope="col">类别 / 规则</th><th scope="col">来源结果</th><th scope="col">来源窗口统计</th></tr></thead><tbody><tr v-for="event in report.operations.securityEvents" :key="event.id"><td><a class="table-link" :href="relatedHref('checks/'+event.checkId, report.scope.activityId, report.scope.activity?.assetId)">检查 #{{event.checkId}}</a> · {{event.source}}</td><td>{{securityEventCategoryLabels[event.category]||event.category}} · {{securityEventRuleLabel(event.rule)}} · {{operationsSeverityLabels[event.severity]||event.severity}}</td><td>{{securityEventOutcomeLabels[event.outcome]||event.outcome}} · {{formatDate(event.observedAt)}}</td><td>{{event.count}} 次 / {{event.windowSeconds}} 秒（来源统计口径）</td></tr></tbody></table></div>
   </section>
 
   <section v-if="reportChecks.some(entry=>entry.runtimeFinding?.detection)" class="panel report-results" aria-labelledby="report-runtime-facts-title" :class="{'report-chapter-active':activeSection==='report-runtime-facts-title'}">
@@ -283,34 +244,9 @@ onBeforeUnmount(() => {
     <template v-for="entry in reportChecks" :key="'runtime-'+entry.check.id"><article v-if="entry.runtimeFinding?.detection"><h3>检查 #{{entry.check.id}} · {{runtimeRuleLabels[entry.runtimeFinding.rule]}}</h3><p>{{entry.runtimeFinding.service}} · {{entry.runtimeFinding.method}} {{entry.runtimeFinding.route}}</p><RuntimeDetectionFacts :detection="entry.runtimeFinding.detection"/></article></template>
   </section>
 
-  <section v-if="report?.catalogDiscovery" class="panel report-results" aria-labelledby="report-catalog-title" :class="{'report-chapter-active':activeSection==='report-catalog-title'}">
-    <div class="panel-heading"><div><h2 id="report-catalog-title">多源目录与分类证据</h2><p>{{report.catalogDiscovery.basis}}</p></div></div>
-    <dl class="report-metrics"><div><dt>目录表 / 集合</dt><dd>{{report.catalogDiscovery.tables}}</dd></div><div><dt>字段 / 路径</dt><dd>{{report.catalogDiscovery.fields}}</dd></div><div><dt>最新来源规则证据</dt><dd>{{report.catalogDiscovery.ruleHits}}</dd></div></dl>
-    <p v-if="report.catalogDiscovery.truncated" class="message message-warning">来源或评估达到报告展示上限，需缩小范围核对。</p>
-    <div class="table-scroll" role="region" tabindex="0" aria-label="报告采用的目录来源"><table class="data-table"><thead><tr><th scope="col">来源 / 系统</th><th scope="col">配置 / 运行</th><th scope="col">来源状态</th><th scope="col">观察时间</th></tr></thead><tbody><tr v-for="source in report.catalogDiscovery.sources" :key="source.id"><td>{{source.source}} · {{source.system}}<span class="table-secondary">{{source.provider==='openmetadata'?'OpenMetadata 深目录':'原生采集'}}</span></td><td>v{{source.revision}} · {{source.runId?'运行 #'+source.runId:'尚无运行'}}</td><td>{{source.current?'当前有效':source.status==='error'?'最新采集失败':'未观察、暂停或已过期'}}</td><td>{{source.observedAt?formatDate(source.observedAt):'—'}}</td></tr></tbody></table></div>
-    <article v-for="item in report.catalogDiscovery.assessments.slice(0,catalogLimit)" :key="item.evidenceId"><p>检查 #{{item.checkId}} · 证据 #{{item.evidenceId}} · {{item.kind==='retest'?'来源自动复测':'来源观察'}} · {{item.current?'当前事实仍相同':'历史证据，当前事实需重新核对'}}</p><CatalogAssessmentEvidence :assessment="item.assessment"/></article>
-    <button v-if="report.catalogDiscovery.assessments.length>catalogLimit" class="button button-secondary" @click="catalogLimit+=20">再显示20项评估</button>
-  </section>
-
-  <section v-if="report?.dataFlows" class="panel report-results" aria-labelledby="report-flows-title" :class="{'report-chapter-active':activeSection==='report-flows-title'}">
-    <div class="panel-heading">
-      <div><h2 id="report-flows-title">工作区数据流快照摘要</h2><p>快照 #{{ report.dataFlows.snapshotId }} · {{ formatDate(report.dataFlows.capturedAt) }}</p></div>
-      <a class="text-link" :href="home + '/data-flows'">查看数据流转<Icon name="arrow" /></a>
-    </div>
-    <dl class="report-counts">
-      <div><dt>应用</dt><dd>{{ report.dataFlows.summary.applications }}</dd></div>
-      <div><dt>接口</dt><dd>{{ report.dataFlows.summary.apis }}</dd></div>
-      <div><dt>库表</dt><dd>{{ report.dataFlows.summary.tables }}</dd></div>
-      <div><dt>去标识主体</dt><dd>{{ report.dataFlows.summary.subjects }}</dd></div>
-      <div><dt>节点</dt><dd>{{ report.dataFlows.summary.nodes }}</dd></div>
-      <div><dt>关系</dt><dd>{{ report.dataFlows.summary.edges }}</dd></div>
-    </dl>
-    <p class="muted">{{ report.dataFlows.basis }}</p>
-    <ul v-if="report.dataFlows.warnings.length"><li v-for="warning in report.dataFlows.warnings" :key="warning">{{ dataFlowWarning(warning) }}</li></ul>
-  </section>
   <section v-if="report" class="panel report-results" aria-labelledby="report-results-title" :class="{'report-chapter-active':activeSection==='report-results-title'}">
     <div class="panel-heading">
-      <div><h2 id="report-results-title">检查明细</h2><p>导出包含全部证据记录和操作时间线。</p></div>
+      <div><h2 id="report-results-title">检查明细</h2><p>打开检查查看实际证据、整改和复测记录。</p></div>
     </div>
     <div v-if="report.checks.length" class="table-scroll" role="region" tabindex="0" aria-labelledby="report-results-title">
       <table class="data-table check-table report-table">
@@ -320,7 +256,7 @@ onBeforeUnmount(() => {
         <tbody>
           <tr v-for="entry in reportChecks" :key="entry.check.id">
             <th scope="row">
-              <a class="table-link" :href="home + '/checks/' + entry.check.id">{{ entry.check.template?.item.title || entry.check.requirement.title }}</a>
+              <a class="table-link" :href="relatedHref('checks/' + entry.check.id, report.scope.activityId, report.scope.activity?.assetId)">{{ entry.check.template?.item.title || entry.check.requirement.title }}</a>
               <span class="table-secondary">{{ entry.check.requirement.code }} · {{ entry.check.assetName }}</span>
               <span v-if="entry.check.template" class="table-secondary">{{ entry.check.template.title }} · 版本 {{ entry.check.template.version }}</span>
             </th>
@@ -359,16 +295,27 @@ onBeforeUnmount(() => {
         </tbody>
       </table>
     </div>
-    <div v-else class="empty-state"><strong>此范围暂无检查</strong><p>{{ archiveId ? '此归档保留了本次采集的识别汇总。' : '新建检查后，报告将纳入该记录和后续操作。' }}</p></div>
+    <div v-else class="empty-state"><strong>此范围暂无检查</strong><p>新建与本活动关联的检查后，可在此核对检查记录及后续操作。</p></div>
   </section>    <footer class="report-print-footer">赤翎 / SCARLET PLUME · 采用来源、版本、证据与独立复核分别列示</footer>
-    </article><aside class="report-actions-rail"><section class="panel report-adoption-inspector"><div class="panel-heading"><h2><Icon name="search"/>实际报告采用</h2></div><div class="report-adoption-kind"><span>导航上下文</span><strong>响应采用范围</strong></div><dl class="report-context"><div><dt>工作区</dt><dd>{{workspace.name}}</dd></div><div><dt>实际范围</dt><dd>{{report ? report.scope.activityName || (report.scope.activityId ? '活动 #'+report.scope.activityId : report.scope.source ? '来源：'+report.scope.source.source : '工作区全部纳管范围') : '尚未返回'}}</dd></div><div v-if="report?.scope.activityId"><dt>活动记录</dt><dd>#{{report.scope.activityId}}</dd></div><div v-if="report?.scope.source"><dt>来源批次</dt><dd>{{report.scope.source.runId}}</dd></div><div><dt>生成时间</dt><dd>{{report?formatDate(report.generatedAt):'尚未返回'}}</dd></div><div><dt>采用性质</dt><dd>{{archiveId?'冻结历史快照':'当前汇总预览'}}</dd></div></dl><p class="report-scope-note">场景与资产导航不自动成为报告过滤；采用对象以本次请求及返回范围为准。</p><img class="report-evidence-illustration" :src="reportEvidencePack" alt="证据文档配图"></section><section class="panel"><div class="panel-heading"><h2>报告操作</h2></div><div class="report-export-actions">
-      <button type="button" class="button button-primary" :disabled="!report || loading || Boolean(exporting)" @click="download('html')">
-        <Icon name="download" />{{ exporting === 'html' ? '正在导出…' : '导出 HTML' }}
-      </button>
-      <button type="button" class="button button-secondary" :disabled="!report || loading || Boolean(exporting)" @click="download('json')">
-        {{ exporting === 'json' ? '正在导出…' : '导出 JSON' }}
-      </button>
-      <button class="button button-secondary" type="button" :disabled="!report || loading" @click="printReport">打印报告</button><a class="button button-secondary" :href="home+'/reports/archives'">历史报告归档</a></div></section><section class="panel"><div class="panel-heading"><h2>当前采用范围</h2></div><dl class="report-context"><div><dt>报告类型</dt><dd>{{archiveId ? '归档 #'+archiveId : '实时汇总'}}</dd></div><div><dt>检查</dt><dd>{{report?.counts.total ?? '未知'}}</dd></div><div><dt>待补充</dt><dd>{{report?.counts.needsWork ?? '未知'}}</dd></div><div><dt>待独立复核</dt><dd>{{report?.counts.inReview ?? '未知'}}</dd></div><div><dt>已独立复核</dt><dd>{{report?.counts.verified ?? '未知'}}</dd></div></dl><p class="report-scope-note">报告展示已纳管范围，不生成整体合规评分。未知、过期和未闭环项分别留存。</p></section></aside>
+    </article>
+    <aside class="report-actions-rail">
+      <section class="panel report-adoption-inspector">
+        <div class="panel-heading"><h2>报告采用范围</h2></div>
+        <dl class="report-context">
+          <div><dt>工作区</dt><dd>{{ workspace.name }}</dd></div>
+          <div><dt>处理活动</dt><dd>{{ report ? report.scope.activityName || '活动 #'+report.scope.activityId : loading ? '正在读取' : '未取得记录' }}</dd></div>
+          <div v-if="report"><dt>活动编号</dt><dd>#{{ report.scope.activityId }}</dd></div>
+          <div v-if="report?.scope.activity?.assetId"><dt>关联资产</dt><dd>#{{ report.scope.activity.assetId }}</dd></div>
+          <div v-if="report"><dt>生成时间</dt><dd>{{ formatDate(report.generatedAt) }}</dd></div>
+        </dl>
+      </section>
+      <section class="panel">
+        <div class="panel-heading"><h2>报告操作</h2></div>
+        <div class="report-export-actions">
+          <button type="button" class="button button-secondary" :disabled="!report || loading" @click="printReport">打印报告</button>
+        </div>
+      </section>
+    </aside>
   </div>
 </template>
 
@@ -376,10 +323,52 @@ onBeforeUnmount(() => {
 .report-classification-snapshot { min-width: 0; }
 .report-classification-snapshot > summary { min-height: 2.5rem; padding-block: .5rem; cursor: pointer; }
 .report-classification-snapshot[open] { min-width: min(37rem, 100%); }
+.report-closure-links { display: grid; gap: 6px; margin-block: 10px 0; padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+.report-closure-links a { color: var(--accent); }
 
-.report-workbench{display:grid;grid-template-columns:170px minmax(0,1fr) 260px;gap:16px;align-items:start}.report-contents{display:grid;padding:16px 0;position:sticky;top:16px;gap:4px}.report-contents>strong{padding:0 16px 12px;font-size:13px}.report-contents button{border:0;background:none;color:var(--accent);padding:12px 16px;text-align:left;font-size:12px;border-left:2px solid transparent}.report-contents button:hover,.report-contents button:focus-visible{background:var(--accent-soft);border-left-color:var(--accent)}.report-document{min-width:0;background:white;border:1px solid var(--line);border-radius:12px;padding:26px}.report-document-header{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:12px}.report-document-header h2{font-size:22px}.report-document-header p{font-size:12px;color:var(--secondary);margin-top:10px}.report-document>.panel{border:0;border-radius:0;margin:0 0 20px!important;box-shadow:none;background:transparent;overflow:visible}.report-document .panel-heading{padding:18px 0 12px!important;min-height:0;border-bottom:1px solid var(--line)}.report-document .panel-heading h2{font-size:16px}.report-document .panel-heading p{font-size:12px}.report-document .report-results article{border:1px solid var(--line);border-radius:8px;padding:14px;margin:13px 0;font-size:12px}.report-document .report-results article h3{font-size:12px}.report-document .report-results>p,.report-document .report-results>ul{font-size:12px;padding:10px 0}.report-document .table-scroll{max-width:100%;min-width:0}.report-document .data-table{min-width:0!important;font-size:12px!important}.report-document .data-table :is(th,td){padding:11px 10px!important;overflow-wrap:anywhere}.report-document .report-counts{gap:12px;padding:14px 0}.report-document .report-counts dd{font-size:22px}.report-document .filter-bar{padding:12px 0!important;border-bottom:1px solid var(--line);background:transparent;flex-wrap:wrap}.report-document .filter-bar select{max-width:100%;min-width:0}.report-context{margin:0;padding:8px 18px;font-size:12px}.report-context>div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:11px 0}.report-context dt{color:var(--secondary)}.report-context dd{margin:0;overflow-wrap:anywhere}.report-actions-rail{position:sticky;top:16px;display:grid;gap:16px}.report-export-actions{padding:18px;display:grid;gap:12px}.report-export-actions .button{width:100%}.report-scope-note{font-size:12px;color:var(--secondary);background:var(--surface-subtle);border:1px solid var(--line);border-radius:6px;padding:12px;margin:15px}.report-print-brand,.report-print-footer{display:none}.report-document [id]{scroll-margin-top:20px}@media(max-width:1320px){.report-workbench{grid-template-columns:145px minmax(0,1fr) 225px;gap:14px}.report-document{padding:20px}.report-contents button{padding:11px 12px}}
+.report-workbench{display:grid;grid-template-columns:170px minmax(0,1fr) 260px;gap:16px;align-items:start}.report-contents{display:grid;padding:16px 0;position:sticky;top:16px;gap:4px}.report-contents>strong{padding:0 16px 12px;font-size:13px}.report-contents button{border:0;background:none;color:var(--accent);padding:12px 16px;text-align:left;font-size:12px;border-left:2px solid transparent}.report-contents button:hover,.report-contents button:focus-visible{background:var(--accent-soft);border-left-color:var(--accent)}.report-document{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:26px}.report-document-header{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:12px}.report-document-header h2{font-size:22px}.report-document-header p{font-size:12px;color:var(--secondary);margin-top:10px}.report-document>.panel{border:0;border-radius:0;margin:0 0 20px!important;box-shadow:none;background:transparent;overflow:visible}.report-document .panel-heading{padding:18px 0 12px!important;min-height:0;border-bottom:1px solid var(--line)}.report-document .panel-heading h2{font-size:16px}.report-document .panel-heading p{font-size:12px}.report-document .report-results article{border:1px solid var(--line);border-radius:8px;padding:14px;margin:13px 0;font-size:12px}.report-document .report-results article h3{font-size:12px}.report-document .report-results>p,.report-document .report-results>ul{font-size:12px;padding:10px 0}.report-document .table-scroll{max-width:100%;min-width:0}.report-document .data-table{min-width:0!important;font-size:12px!important}.report-document .data-table :is(th,td){padding:11px 10px!important;overflow-wrap:anywhere}.report-document .report-counts{gap:12px;padding:14px 0}.report-document .report-counts dd{font-size:22px}.report-document .filter-bar{padding:12px 0!important;border-bottom:1px solid var(--line);background:transparent;flex-wrap:wrap}.report-document .filter-bar select{max-width:100%;min-width:0}.report-context{margin:0;padding:8px 18px;font-size:12px}.report-context>div{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:11px 0}.report-context dt{color:var(--secondary)}.report-context dd{margin:0;overflow-wrap:anywhere}.report-actions-rail{position:sticky;top:16px;display:grid;gap:16px}.report-export-actions{padding:18px;display:grid;gap:12px}.report-export-actions .button{width:100%}.report-scope-note{font-size:12px;color:var(--secondary);background:var(--surface-subtle);border:1px solid var(--line);border-radius:6px;padding:12px;margin:15px}.report-print-brand,.report-print-footer{display:none}.report-document [id]{scroll-margin-top:20px}@media(max-width:1320px){.report-workbench{grid-template-columns:145px minmax(0,1fr) 225px;gap:14px}.report-document{padding:20px}.report-contents button{padding:11px 12px}}
 @media print{@page{size:A4;margin:19mm 12mm 18mm}.report-contents,.report-actions-rail,.page-header,.back-link,.report-document .filter-bar,.report-workbench .button{display:none!important}:global(.app-shell){display:block!important}:global(.app-shell .sidebar),:global(.topbar),:global(.skip-link){display:none!important}:global(.main-content){padding:0!important;width:auto!important;max-width:none!important}:global(body){background:white!important;color:#15233d!important}.report-workbench{display:block}.report-document{border:0;padding:0;border-radius:0}.report-document .table-scroll{overflow:visible}.report-document .data-table{font-size:9pt!important}.report-document .data-table :is(td,th){padding:7px 6px!important}.report-document .panel,.report-document article{break-inside:auto}.report-document article,.report-document tr{break-inside:avoid}.report-print-brand{display:block;margin-bottom:24px}.report-print-brand :deep(.brand){color:#15233d!important}.report-print-brand :deep(.brand small){color:#15233d!important}.report-print-footer{display:block;border-top:1px solid #dce5f0;padding-top:12px;font-size:9px;color:#64748d}.report-document .report-classification-snapshot[open]{min-width:0}.report-document .report-counts{display:flex;flex-wrap:wrap}.report-document .report-counts>div{flex:1;min-width:70px}thead{display:table-header-group}}
 </style>
 
-<style scoped>.report-workbench{grid-template-columns:215px minmax(0,1fr) 290px;gap:16px}.report-contents{padding:16px 10px;gap:7px}.report-contents>strong{display:flex;align-items:center;gap:10px;padding:0 6px 15px;font-size:17px;border-bottom:1px solid var(--line)}.report-contents button{display:flex;align-items:flex-start;gap:10px;border:1px solid transparent;border-bottom-color:var(--line);border-radius:5px;padding:14px 8px;color:var(--ink);font-size:13px;line-height:1.7}.report-contents button.active{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:700}.report-contents .icon{flex:none;color:var(--accent);width:20px;height:20px}.report-document{padding:22px;border-radius:4px;box-shadow:5px 6px 0 #e3edf5,8px 10px 0 #f0f5fa;min-height:560px}.report-document-header{margin-bottom:10px;padding-bottom:18px}.report-document-header h2{font-size:24px;line-height:1.5}.report-document-header .report-print-brand{display:block;margin-bottom:14px}.report-document-header .report-print-brand :deep(.brand){color:var(--ink)}.report-document-header .report-print-brand :deep(.brand small){color:var(--secondary)}.report-document-header .report-print-brand :deep(.brand img){width:32px;height:32px}.report-document>.panel:not(.report-chapter-active){display:none}.report-document>.report-chapter-active{display:block;min-height:330px}.report-document .report-counts{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--line);border-radius:6px;overflow:hidden;padding:0;margin:18px 0}.report-document .report-counts>div{flex:1;min-width:95px;padding:12px 10px;background:#f1f7fc;border-right:1px solid var(--line)}.report-document .report-counts dt{font-size:12px}.report-document .report-counts dd{font-size:23px;margin-top:7px}.report-adoption-inspector .panel-heading h2{display:flex;align-items:center;gap:10px;font-size:18px}.report-adoption-kind{display:flex;border-radius:6px;overflow:hidden;margin:16px 15px 5px;background:#edf3f8;font-size:12px;text-align:center}.report-adoption-kind>*{flex:1;padding:9px 5px}.report-adoption-kind strong{background:var(--accent);color:white}.report-adoption-inspector .report-context{font-size:13px;padding:4px 16px}.report-adoption-inspector .report-context>div{grid-template-columns:75px minmax(0,1fr);gap:10px}.report-evidence-illustration{display:block;width:150px;height:140px;object-fit:contain;margin:4px auto 14px}.report-actions-rail{position:static}.report-export-actions{gap:9px;padding:16px}.report-document .panel-heading h2{font-size:19px}@media(max-width:1350px){.report-workbench{grid-template-columns:175px minmax(0,1fr) 250px;gap:13px}.report-document{padding:18px}.report-document-header h2{font-size:21px}}@media(max-width:1050px){.report-workbench{grid-template-columns:175px minmax(0,1fr)}.report-actions-rail{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));display:grid}.report-adoption-inspector{grid-row:span 2}}@media(max-width:720px){.report-workbench{grid-template-columns:1fr}.report-contents{position:static;display:flex;flex-wrap:wrap}.report-contents>strong{display:none}.report-contents button{flex:1 1 145px;min-width:0;min-height:44px;align-items:center}.report-actions-rail{grid-template-columns:1fr}.report-adoption-inspector{grid-row:auto}}@media print{.report-document>.panel:not(.report-chapter-active){display:block!important}.report-document>.report-chapter-active{min-height:0}.report-document{min-height:0;box-shadow:none}.report-evidence-illustration{display:none}}
+<style scoped>.report-workbench{grid-template-columns:215px minmax(0,1fr) 290px;gap:16px}.report-contents{padding:16px 10px;gap:7px}.report-contents>strong{display:flex;align-items:center;gap:10px;padding:0 6px 15px;font-size:17px;border-bottom:1px solid var(--line)}.report-contents button{display:flex;align-items:flex-start;gap:10px;border:1px solid transparent;border-bottom-color:var(--line);border-radius:5px;padding:14px 8px;color:var(--ink);font-size:13px;line-height:1.7}.report-contents button.active{background:var(--primary);border-color:var(--primary);color:var(--primary-ink);font-weight:700}.report-contents button.active .icon{color:currentColor}.report-contents .icon{flex:none;color:var(--accent);width:20px;height:20px}.report-document{padding:22px;border-radius:4px;box-shadow:0 8px 22px rgb(0 0 0 / 12%);min-height:560px}.report-document-header{margin-bottom:10px;padding-bottom:18px}.report-document-header h2{font-size:24px;line-height:1.5}.report-document-header .report-print-brand{display:block;margin-bottom:14px}.report-document-header .report-print-brand :deep(.brand){color:var(--ink)}.report-document-header .report-print-brand :deep(.brand small){color:var(--secondary)}.report-document-header .report-print-brand :deep(.brand img){width:32px;height:32px}.report-document>.panel:not(.report-chapter-active){display:none}.report-document>.report-chapter-active{display:block;min-height:330px}.report-document .report-counts{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--line);border-radius:6px;overflow:hidden;padding:0;margin:18px 0}.report-document .report-counts>div{flex:1;min-width:95px;padding:12px 10px;background:var(--surface-subtle);border-right:1px solid var(--line)}.report-document .report-counts dt{font-size:12px}.report-document .report-counts dd{font-size:23px;margin-top:7px}.report-adoption-inspector .panel-heading h2{display:flex;align-items:center;gap:10px;font-size:18px}.report-adoption-kind{display:flex;border-radius:6px;overflow:hidden;margin:16px 15px 5px;background:var(--surface-subtle);font-size:12px;text-align:center}.report-adoption-kind>*{flex:1;padding:9px 5px}.report-adoption-kind strong{background:var(--accent-soft);color:var(--accent)}.report-adoption-inspector .report-context{font-size:13px;padding:4px 16px}.report-adoption-inspector .report-context>div{grid-template-columns:75px minmax(0,1fr);gap:10px}.report-actions-rail{position:static}.report-export-actions{gap:9px;padding:16px}.report-document .panel-heading h2{font-size:19px}@media(max-width:1350px){.report-workbench{grid-template-columns:175px minmax(0,1fr) 250px;gap:13px}.report-document{padding:18px}.report-document-header h2{font-size:21px}}@media(max-width:1050px){.report-workbench{grid-template-columns:175px minmax(0,1fr)}.report-actions-rail{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));display:grid}.report-adoption-inspector{grid-row:span 2}}@media(max-width:720px){.report-workbench{grid-template-columns:1fr}.report-contents{position:static;display:flex;flex-wrap:wrap}.report-contents>strong{display:none}.report-contents button{flex:1 1 145px;min-width:0;min-height:44px;align-items:center}.report-actions-rail{grid-template-columns:1fr}.report-adoption-inspector{grid-row:auto}}@media print{.report-document>.panel:not(.report-chapter-active){display:block!important}.report-document>.report-chapter-active{min-height:0}.report-document{min-height:0;box-shadow:none}}
+</style>
+
+<style scoped>
+@media screen {
+  .report-document .report-document-header h2,
+  .report-document .panel-heading h2 { font-size: var(--type-section-title); }
+  .report-document .panel-heading p { font-size: var(--type-meta); }
+  .report-document .report-results article h3 { font-size: var(--type-card-title); }
+}
+@media print {
+  .report-workbench {
+    color-scheme: light;
+    --paper: #fff;
+    --surface: #fff;
+    --surface-subtle: #f3f6fa;
+    --ink: #15233d;
+    --secondary: #43566e;
+    --muted: #43566e;
+    --line: #cdd7e3;
+    --input-line: #cdd7e3;
+    --accent: #1758a2;
+    --accent-soft: #edf4fc;
+    --success: #176144;
+    --success-soft: #e9f7ef;
+    --warning: #80500d;
+    --warning-soft: #fff2da;
+    --danger: #962d25;
+    --danger-soft: #feeeeb;
+    --state-good: var(--success);
+    --state-good-bg: var(--success-soft);
+    --state-warn: var(--warning);
+    --state-warn-bg: var(--warning-soft);
+    --state-bad: var(--danger);
+    --state-bad-bg: var(--danger-soft);
+    --state-info: var(--accent);
+    --state-info-bg: var(--accent-soft);
+    color: var(--ink);
+    background: var(--paper);
+  }
+}
 </style>

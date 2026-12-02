@@ -158,7 +158,7 @@ onBeforeUnmount(() => active.abort())
     <header class="api-masthead" :class="{ 'api-masthead--detail': scanId }">
       <div class="api-masthead-copy">
         <p v-if="scanId" class="api-scan-index">API 安全 · 扫描 #{{ scanId }}</p>
-        <h1>{{ scanId ? (detail?.source ? detail.source + ' · 契约扫描详情' : 'API 契约扫描详情') : 'OpenAPI 契约扫描' }}</h1>
+        <h1>{{ scanId ? (detail?.source ? detail.source + ' · 契约扫描详情' : 'API 契约扫描详情') : 'API 安全' }}</h1>
         <p class="api-scan-context">
           {{ scanId ? '依据接口契约分析，运行时行为待验证。' : '盘点接口、鉴权声明与疑似敏感字段，将契约发现登记到监管检查。' }}
         </p>
@@ -172,7 +172,7 @@ onBeforeUnmount(() => active.abort())
     </header>
     <p v-if="exportError" class="message message-error page-feedback" role="alert">{{ exportError }}</p>
 
-    <nav class="api-context-tabs" aria-label="API安全视图"><a :href="scanPath" aria-current="page">契约扫描</a><a :href="scanPath + '/runtime'">运行时观测</a><a :href="home + '/api-lifecycle'">接口生命周期</a></nav>
+    <nav class="api-context-tabs" aria-label="API安全视图"><a :href="scanPath" aria-current="page">契约扫描</a><a :href="scanPath + '/runtime'">运行时观测</a></nav>
     <dl v-if="!scanId && scans.length" class="api-metrics rw-inline-metrics" aria-label="最近扫描范围与最新契约"><div class="api-metric"><dt>已显示扫描（最多25次）</dt><dd>{{ scans.length }}</dd></div><div class="api-metric"><dt>最新契约 · 接口操作</dt><dd>{{ scans[0]?.operationCount }}</dd></div><div class="api-metric"><dt>最新契约 · 字段候选</dt><dd>{{ scans[0]?.sensitiveFieldCount }}</dd></div><div class="api-metric"><dt>最新契约 · 待核查信号</dt><dd>{{ scans[0]?.findingCount }}</dd></div></dl>
     <div v-if="!scanId" class="api-scan-layout">    <section  class="panel api-panel" aria-labelledby="api-history-title" :aria-busy="loading">
       <div class="api-panel-heading">
@@ -304,7 +304,7 @@ onBeforeUnmount(() => active.abort())
         </div>
         <p v-else class="empty-state">{{ detail.operations.length ? '当前视图暂无匹配接口。' : '此文档没有可扫描的接口。' }}</p>
         <p class="api-scan-note">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" /></svg>
+          <Icon name="info" />
           <span>结果基于 OpenAPI 定义。<template v-if="detail.unresolvedReferences"> 有 {{ detail.unresolvedReferences }} 处引用未解析，对应内容未纳入扫描。</template></span>
         </p>
       </section><aside v-if="selectedOperation" class="context-rail"><section class="panel api-panel"><div class="api-panel-heading"><h2>接口采用依据</h2></div><div class="api-basis"><span class="api-method mono">{{ selectedOperation.method }}</span><h3 class="mono">{{ selectedOperation.path }}</h3><span class="badge">契约声明 · 待运行时验证</span><dl><div><dt>鉴权声明</dt><dd>{{ authLabels[selectedOperation.auth] || selectedOperation.auth }}</dd></div><div><dt>采用版本</dt><dd>OpenAPI {{ detail.version }}</dd></div><div><dt>扫描来源</dt><dd>{{ detail.source }}</dd></div><div><dt>采用时点</dt><dd>{{ formatDate(detail.createdAt) }}</dd></div><div><dt>生命周期</dt><dd>{{ selectedOperation.deprecated ? '契约已标记弃用' : '未声明弃用' }}</dd></div></dl><a v-if="selectedOperation.checkId" class="button button-primary" :href="home + '/checks/' + selectedOperation.checkId">查看关联检查</a><p v-else class="muted">当前接口暂无关联检查。</p></div></section><section class="panel api-panel"><div class="api-panel-heading"><h3>字段候选</h3></div><ul v-if="selectedOperation.sensitiveFields?.length" class="api-proof-fields"><li v-for="field in selectedOperation.sensitiveFields" :key="field.location + field.name"><strong class="mono">{{ field.name }}</strong><small>{{ locationLabels[field.location] || field.location }} · {{ sensitivityLabel(field.category) }}</small></li></ul><p v-else class="empty-state">契约范围内未识别到字段候选。</p></section></aside></div>

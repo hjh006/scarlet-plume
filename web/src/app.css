@@ -73,7 +73,7 @@
   -webkit-line-clamp: 2;
 }
 .activity-related { margin-top: 1.25rem; }
-.activity-guidance { padding: .75rem 1.1rem; color: var(--secondary); background: var(--surface-subtle); font-size: .84rem; }
+.activity-guidance { padding: .75rem 1.1rem; color: var(--secondary); background: var(--surface-subtle); font-size: var(--type-meta); }
 .activity-guidance p { margin-top: .3rem; }
 .asset-metadata { max-width: 24rem; margin-top: .25rem; }
 .asset-metadata summary { padding-block: .55rem; color: var(--accent); cursor: pointer; font-size: .82rem; }

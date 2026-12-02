@@ -4,18 +4,22 @@ import { ApiError, describeError, documentationUrl, formatDate, request, workspa
 import { activityCheckHints, activityKindLabels } from './activity'
 import { postgresAssessmentLabels, postgresAssessmentReasons, postgresPermissionScope, postgresPublicSelect, postgresSensitivityLabel } from './postgresql'
 import { runtimeRuleLabels } from './runtime-findings'
+import { securityEventCheckNote, securityEventEvidenceSummary } from './security-operations'
 import { checkStatusLabels, evidenceKindLabels, eventLabels, type CheckDetail } from './workflow'
 import CheckEvidenceForm from './CheckEvidenceForm.vue'
+import AIRuntimeCheckEvidence from './AIRuntimeCheckEvidence.vue'
 import CatalogAssessmentEvidence from './CatalogAssessmentEvidence.vue'
 import Icon from './Icon.vue'
 import TemplateCriteria from './TemplateCriteria.vue'
 import ClassificationEvaluation from './ClassificationEvaluation.vue'
 import RuntimeDetectionFacts from './RuntimeDetectionFacts.vue'
+import { useScenarioContext, withAIWorkflow } from './scenario-context'
 
 const props = defineProps<{ workspace: Workspace; checkId: string }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const apiUrl = workspacePath(props.workspace.slug) + '/checks/' + encodeURIComponent(props.checkId)
 const home = `#/${encodeURIComponent(props.workspace.slug)}`
+const { context, href } = useScenarioContext(props.workspace.slug)
 const pageUrl = home + '/checks'
 const record = ref<CheckDetail | null>(null)
 const loading = ref(true)
@@ -39,6 +43,18 @@ const changes = computed(() => record.value?.status === 'needs_work'
   ? record.value.events.find(event => event.action === 'changes') : undefined)
 const activityHint = computed(() => record.value?.activity ? activityCheckHints[record.value.activity.kind] : undefined)
 const requirementUrl = computed(() => documentationUrl(record.value?.requirement.sourceUrl || ''))
+const aiActivity = computed(() => record.value?.activity?.kind === 'ai' ? record.value.activity : undefined)
+const aiScopeMatches = computed(() => !!aiActivity.value && !!record.value &&
+  (!context.value.activityId || context.value.activityId === String(aiActivity.value.id)) &&
+  (!context.value.assetId || context.value.assetId === String(record.value.assetId)))
+const incidentEvidence = computed(() => record.value?.evidence.find(item =>
+  item.kind === 'observation' && item.sourceSystem === 'scarlet-ai-runtime-linked'))
+const canRegisterIncident = computed(() => ['owner', 'operator'].includes(props.workspace.role) && !!incidentEvidence.value)
+function aiCheckHref(page: string) {
+  return href(withAIWorkflow(page, 'security'), {
+    activityId: String(aiActivity.value?.id ?? ''), assetId: String(record.value?.assetId ?? ''),
+  })
+}
 
 function errorText(error: unknown) {
   if (active.signal.aborted) return ''
@@ -125,7 +141,7 @@ onBeforeUnmount(() => active.abort())
 
 <template>
   <div class="check-record">
-    <a class="back-link" :href="pageUrl"><Icon name="back" />返回监管检查</a>
+    <a class="back-link" :href="pageUrl"><Icon name="back" />返回安全检查</a>
     <p v-if="loading && !record" class="message" role="status">正在读取检查详情…</p>
     <div v-if="loadError" class="message message-error page-feedback">
       <p role="alert">{{ loadError }}</p>
@@ -155,6 +171,21 @@ onBeforeUnmount(() => active.abort())
         <p role="alert">{{ actionError }}</p>
         <button v-if="actionConflict" type="button" class="button button-secondary" :disabled="loading" @click="load">刷新检查记录</button>
       </div>
+
+      <section v-if="aiScopeMatches && aiActivity && !loadError" class="panel page-feedback" aria-labelledby="ai-check-incident-title">
+        <div class="panel-heading">
+          <div>
+            <h2 id="ai-check-incident-title">AI 安全事件处置</h2>
+            <p v-if="incidentEvidence">已引用运行回执 · 证据 #{{ incidentEvidence.id }}</p>
+          </div>
+          <nav class="page-actions" aria-label="AI 安全事件处置操作">
+            <a v-if="canRegisterIncident && incidentEvidence" class="button button-secondary"
+               :href="aiCheckHref('governance-ops?kind=incident&create=1&checkId='+record.id+'&evidenceId='+incidentEvidence.id)">登记 AI 安全事件报告</a>
+            <a class="button button-secondary" :href="aiCheckHref('governance-ops?kind=incident')">查看本活动的 AI 安全事件报告</a>
+            <a class="button button-secondary" :href="aiCheckHref('reports/'+aiActivity.id)">查看活动报告</a>
+          </nav>
+        </div>
+      </section>
 
       <ol class="workflow-spine check-workflow" aria-label="检查进度">
         <li class="is-recorded"><span>1</span><strong>发现</strong><small>检查 #{{ record.id }} · {{ formatDate(record.updatedAt) }}</small></li>
@@ -196,11 +227,11 @@ onBeforeUnmount(() => active.abort())
             <dt>飞书采集范围</dt>
             <dd class="text-block">核对指定协作者的文档直接授权。链接、继承和群组授权等访问路径需单独核验。</dd>
           </div>
-          <div class="detail-wide"><dt>检查范围与标准</dt><dd class="text-block">{{ record.note }}</dd></div>
+          <div class="detail-wide"><dt>检查范围与标准</dt><dd class="text-block">{{ securityEventCheckNote(record.note) }}</dd></div>
           <div v-if="record.template" class="detail-wide">
             <dt>检查模板</dt>
             <dd>
-              <a class="table-link" :href="home + '/templates/' + record.template.revisionId">{{ record.template.title }}</a>
+              <strong>{{ record.template.title }}</strong>
               <span class="table-secondary">版本 {{ record.template.version }} · {{ record.template.item.title }}</span>
               <TemplateCriteria :item="record.template.item" />
             </dd>
@@ -292,6 +323,10 @@ onBeforeUnmount(() => active.abort())
             </ol>
             <p v-else-if="record.canAddEvidence && !record.canSubmit">登记整改后新取得的复测证据，再提交独立复核。</p>
           </div>
+          <AIRuntimeCheckEvidence v-if="record.canAddEvidence && !loadError && record.requirement.code === 'X01' && aiScopeMatches"
+                                  :workspace-slug="workspace.slug" :check="record" :api-url="apiUrl"
+                                  :disabled="loading || actionPending || actionConflict"
+                                  @saved="evidenceSaved" @refresh="load" @session-expired="emit('sessionExpired')" />
           <CheckEvidenceForm v-if="record.canAddEvidence && !loadError" :key="formVersion" :api-url="apiUrl"
                              :retest="record.status === 'needs_work'" :target-digest="record.feishuTargetDigest"
                              :automatic-retest="Boolean(record.runtimeFinding)"
@@ -299,7 +334,7 @@ onBeforeUnmount(() => active.abort())
 
           <article v-for="entry in record.evidence" :key="entry.id" class="evidence">
             <div class="evidence-heading">
-              <h3><span class="evidence-kind-label">{{ evidenceKindLabels[entry.kind] }}</span>{{ entry.sourceSystem }}</h3>
+              <h3><span class="evidence-kind-label">{{ evidenceKindLabels[entry.kind] }}</span>{{ entry.sourceSystem === 'scarlet-ai-runtime-linked' ? 'AI 运行回执' : entry.sourceSystem }}</h3>
               <span v-if="entry.automationJobId" class="badge status-verified">自动采集</span>
               <span class="badge">{{ evidenceKindLabels[entry.kind] }}</span>
             </div>
@@ -308,7 +343,7 @@ onBeforeUnmount(() => active.abort())
               采集任务 #{{ entry.automationJobId }} · 运行批次 <span class="mono">{{ entry.automationRunId }}</span>
             </p>
             <p v-if="entry.feishu" class="field-hint">{{ entry.feishu.memberPresent ? '检出目标协作者的直接授权' : '未检出目标协作者的直接授权' }}</p>
-            <p class="text-block">{{ entry.summary }}</p>
+            <p class="text-block">{{ securityEventEvidenceSummary(entry) }}</p>
             <CatalogAssessmentEvidence v-if="entry.catalog" :assessment="entry.catalog"/>
             <div v-if="entry.postgres" class="postgres-evidence-meta">
               <div v-if="entry.postgres.assessment" class="postgres-assessment">
@@ -439,5 +474,5 @@ onBeforeUnmount(() => active.abort())
 .check-classification-snapshot { margin-block: .65rem; }
 .check-classification-snapshot > summary { min-height: 2.5rem; padding-block: .5rem; cursor: pointer; }
 
-.check-workflow{list-style:none;margin:28px 0 24px;padding:0 20px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.check-workflow li{position:relative;display:grid;justify-items:center;gap:6px;font-size:12px;text-align:center}.check-workflow li::before{content:"";position:absolute;top:14px;height:1px;background:var(--line);left:-50%;right:50%}.check-workflow li:first-child::before{display:none}.check-workflow li>span{z-index:1;display:grid;place-items:center;width:29px;height:29px;border:1px solid var(--input-line);border-radius:50%;background:white;color:var(--secondary)}.check-workflow .is-recorded>span{background:var(--teal);border-color:var(--teal);color:white}.check-workflow .is-current>span{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}.check-workflow small{color:var(--secondary);font-size:12px;max-width:230px}.check-detail-tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line)}.check-detail-tabs button{min-height:44px;cursor:pointer;border:0;border-bottom:2px solid transparent;background:none;padding:12px 17px;color:var(--secondary);font-size:12px}.check-detail-tabs button.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:700}.check-record .check-evidence-workbench{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}.check-review-rail{display:grid;gap:16px;min-width:0;position:sticky;top:16px}.check-review-rail .review-panel{margin:0}.review-scope-list{list-style:none;padding:18px;margin:0;display:grid;gap:17px;font-size:12px}.review-scope-list li::before{content:"";display:inline-block;width:10px;height:10px;border:1px solid var(--input-line);margin-right:10px;vertical-align:middle}.review-callout{font-size:12px;background:var(--surface-subtle);margin:0 18px 18px;padding:12px;color:var(--secondary);border-radius:6px}.review-readonly{padding:18px;display:grid;gap:12px;font-size:12px}.check-record .evidence{margin:16px;padding:17px;border:1px solid var(--line);border-radius:8px;background:white}.evidence-kind-label{display:inline-block;color:var(--secondary);font-size:12px;margin-right:10px}.evidence-heading h3{font-size:13px}.check-audit-trail{margin-top:16px}.check-audit-trail .timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;padding:20px;max-height:400px;overflow:auto}.check-audit-trail .timeline li{margin:0;padding-bottom:0}.check-review-rail .evidence-form{padding:18px}@media(max-width:1320px){.check-record .check-evidence-workbench{grid-template-columns:minmax(0,1fr) 300px}}
+.check-workflow{list-style:none;margin:28px 0 24px;padding:0 20px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.check-workflow li{position:relative;display:grid;justify-items:center;gap:6px;font-size:12px;text-align:center}.check-workflow li::before{content:"";position:absolute;top:14px;height:1px;background:var(--line);left:-50%;right:50%}.check-workflow li:first-child::before{display:none}.check-workflow li>span{z-index:1;display:grid;place-items:center;width:29px;height:29px;border:1px solid var(--input-line);border-radius:50%;background:var(--surface);color:var(--secondary)}.check-workflow .is-recorded>span{background:var(--teal);border-color:var(--teal);color:var(--primary-ink)}.check-workflow .is-current>span{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}.check-workflow small{color:var(--secondary);font-size:12px;max-width:230px}.check-detail-tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line)}.check-detail-tabs button{min-height:44px;cursor:pointer;border:0;border-bottom:2px solid transparent;background:none;padding:12px 17px;color:var(--secondary);font-size:12px}.check-detail-tabs button.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:700}.check-record .check-evidence-workbench{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}.check-review-rail{display:grid;gap:16px;min-width:0;position:sticky;top:16px}.check-review-rail .review-panel{margin:0}.review-scope-list{list-style:none;padding:18px;margin:0;display:grid;gap:17px;font-size:12px}.review-scope-list li::before{content:"";display:inline-block;width:10px;height:10px;border:1px solid var(--input-line);margin-right:10px;vertical-align:middle}.review-callout{font-size:12px;background:var(--surface-subtle);margin:0 18px 18px;padding:12px;color:var(--secondary);border-radius:6px}.review-readonly{padding:18px;display:grid;gap:12px;font-size:12px}.check-record .evidence{margin:16px;padding:17px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}.evidence-kind-label{display:inline-block;color:var(--secondary);font-size:12px;margin-right:10px}.evidence-heading h3{font-size:13px}.check-audit-trail{margin-top:16px}.check-audit-trail .timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;padding:20px;max-height:400px;overflow:auto}.check-audit-trail .timeline li{margin:0;padding-bottom:0}.check-review-rail .evidence-form{padding:18px}@media(max-width:1320px){.check-record .check-evidence-workbench{grid-template-columns:minmax(0,1fr) 300px}}
 </style>

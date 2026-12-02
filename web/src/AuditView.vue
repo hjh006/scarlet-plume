@@ -154,7 +154,7 @@ onBeforeUnmount(() => active.abort())
     <header class="page-header">
       <div>
         <p class="eyebrow">安全与集成</p>
-        <h1>从一条记录，追到它的来源。</h1>
+        <h1>审计中心</h1>
         <p>按条件查询运行时请求和平台关键操作，按最近一次查询条件导出。</p>
       </div>
       <div class="page-actions">
@@ -164,9 +164,9 @@ onBeforeUnmount(() => active.abort())
       </div>
     </header>
     <nav class="audit-tabs" aria-label="审计范围">
-      <a class="button" :class="actionsTab ? 'button-secondary' : 'button-primary'" :href="home + '/audit'"
+      <a class="button" :href="home + '/audit'"
          :aria-current="actionsTab ? undefined : 'page'">请求审计</a>
-      <a class="button" :class="actionsTab ? 'button-primary' : 'button-secondary'" :href="home + '/audit/actions'"
+      <a class="button" :href="home + '/audit/actions'"
          :aria-current="actionsTab ? 'page' : undefined">平台操作</a>
     </nav>
     <p v-if="exportError" class="message message-error page-feedback" role="alert">{{ exportError }}</p>
@@ -237,7 +237,7 @@ onBeforeUnmount(() => active.abort())
                 <th scope="row">{{ entry.source }}<span class="table-secondary">{{ kindLabels[entry.kind] }} · {{ entry.service }}</span></th>
                 <td class="mono">{{ entry.method }}</td>
                 <td class="mono"><button class="audit-record-link" @click="selectedIndex = index">{{ entry.route }}</button></td>
-                <td><span class="badge" :class="entry.status >= 500 ? 'status-needs_work' : entry.status >= 400 ? 'status-in_review' : 'status-draft'">{{ entry.status }}</span></td>
+                <td><span class="badge" :class="entry.status >= 500 ? 'status-critical' : entry.status >= 400 ? 'status-in_review' : 'status-draft'">{{ entry.status }}</span></td>
               </tr>
             </tbody>
           </table>
@@ -284,4 +284,4 @@ onBeforeUnmount(() => active.abort())
 }
 </style>
 
-<style scoped>.audit-workbench{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}.audit-tabs{border-bottom:1px solid var(--line);gap:24px;padding:0 0 10px}.audit-tabs .button{background:none;border:0;color:var(--muted);padding-left:0;padding-right:0;border-radius:0}.audit-tabs .button-primary{color:var(--blue);box-shadow:0 11px 0 -9px var(--blue)}.audit-filter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:20px}.audit-filter .field{max-width:none;width:100%;font-size:12px}.audit-filter>.button{align-self:end}.audit-table{min-width:640px}.audit-table tr.selected{background:var(--accent-soft)}.audit-record-link{border:0;background:none;color:var(--blue);font:inherit;text-align:left;cursor:pointer;padding:0;overflow-wrap:anywhere}.audit-detail-rail{display:grid;gap:16px;position:sticky;top:84px}.audit-detail-rail .panel{padding:20px}.audit-detail-rail h2{font-size:14px;line-height:1.8;overflow-wrap:anywhere;margin:0 0 16px}.audit-detail-rail p{font-size:12px;color:var(--muted);line-height:1.9}.audit-detail-rail dl{display:grid;gap:16px;margin:20px 0}.audit-detail-rail dl>div{display:grid;grid-template-columns:70px minmax(0,1fr);gap:9px;font-size:12px}.audit-detail-rail dt{color:var(--muted)}.audit-detail-rail dd{margin:0;overflow-wrap:anywhere}.audit-method{display:inline-block;color:var(--blue);font-size:12px;margin-right:8px}.audit-actions-table{min-width:560px}@media(max-width:1400px){.audit-workbench{grid-template-columns:minmax(0,1fr) 270px}.audit-filter{gap:12px;padding:16px}}</style>
+<style scoped>.audit-workbench{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}.audit-filter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:20px}.audit-filter .field{max-width:none;width:100%;font-size:12px}.audit-filter>.button{align-self:end}.audit-table{min-width:640px}.audit-table tr.selected{background:var(--accent-soft)}.audit-record-link{border:0;background:none;color:var(--blue);font:inherit;text-align:left;cursor:pointer;padding:0;overflow-wrap:anywhere}.audit-detail-rail{display:grid;gap:16px;position:sticky;top:84px}.audit-detail-rail .panel{padding:20px}.audit-detail-rail h2{font-size:var(--type-card-title);line-height:1.8;overflow-wrap:anywhere;margin:0 0 16px}.audit-detail-rail p{font-size:12px;color:var(--muted);line-height:1.9}.audit-detail-rail dl{display:grid;gap:16px;margin:20px 0}.audit-detail-rail dl>div{display:grid;grid-template-columns:70px minmax(0,1fr);gap:9px;font-size:12px}.audit-detail-rail dt{color:var(--muted)}.audit-detail-rail dd{margin:0;overflow-wrap:anywhere}.audit-method{display:inline-block;color:var(--blue);font-size:12px;margin-right:8px}.audit-actions-table{min-width:560px}@media(max-width:1400px){.audit-workbench{grid-template-columns:minmax(0,1fr) 270px}.audit-filter{gap:12px;padding:16px}}</style>

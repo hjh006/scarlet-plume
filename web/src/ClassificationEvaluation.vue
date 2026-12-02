@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import Icon from './Icon.vue'
 import { assetBusinessLevelLabels, assetCategoryLabels, documentationUrl, formatDate } from './api'
 import {
   classificationComparisonLabels, classificationEvaluationLabels, type AutomaticClassification, type ClassificationFact,
@@ -52,7 +53,7 @@ function describeFact(fact: ClassificationFact) {
 <template>
   <div class="classification-evaluation" :class="{compact}">
     <div class="classification-evaluation-heading">
-      <span class="classification-evaluation-mark" aria-hidden="true">↗</span><strong>本次自动判定</strong>
+      <span class="classification-evaluation-mark"><Icon name="automation" /></span><strong>本次自动判定</strong>
       <span class="badge" :class="evaluation.status === 'detected' ? 'status-in_review' : 'status-draft'">{{ classificationEvaluationLabels[evaluation.status] }}</span>
       <span v-if="automatic.stale" class="badge status-needs_work">快照需更新</span>
     </div>

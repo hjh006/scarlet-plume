@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaginationBar from './PaginationBar.vue'
 import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ApiError, describeError, downloadFile, formatDate, request, workspacePath, type Workspace } from './api'
 
@@ -61,10 +62,17 @@ onBeforeUnmount(() => { sequence++; controller.abort() })
     <p v-if="loading && !data" class="empty-state" role="status">正在核对资产与来源证据…</p>
     <template v-if="data">
       <div class="scope-strip" role="status"><span>所选范围 {{ data.matchingAssets.toLocaleString() }} 项资产</span><span>本页核对 {{ data.assets.length }} 项</span><span>本页匹配 {{ data.items.length }} 条风险</span><span>读取于 {{ formatDate(data.generatedAt) }}</span></div>
-      <div v-if="data.items.length" class="table-scroll" tabindex="0" role="region" aria-label="本页数据风险与来源证据"><table class="data-table"><thead><tr><th scope="col">等级</th><th scope="col">资产与来源</th><th scope="col">发现与依据</th><th scope="col">证据状态</th></tr></thead><tbody><tr v-for="item in data.items" :key="item.key"><td><span class="badge" :class="item.severity==='high'?'status-needs-work':'status-draft'">{{ item.severity==='high'?'高':'中' }}</span></td><th scope="row"><a :href="home+'/assets/'+item.assetId">{{ item.assetName }}</a><span class="table-secondary">{{ item.sourceRef || '缺少来源引用' }}</span></th><td><strong>{{ item.title }}</strong><span class="table-secondary">{{ item.detail }}</span><span class="table-secondary">{{ codes[item.code] || item.code }}</span></td><td>{{ evidence[item.evidenceState] || item.evidenceState }}<span class="table-secondary">{{ item.observedAt?formatDate(item.observedAt):'未提供观察时点' }}</span></td></tr></tbody></table></div>
+      <div v-if="data.items.length" class="table-scroll" tabindex="0" role="region" aria-label="本页数据风险与来源证据"><table class="data-table"><thead><tr><th scope="col">等级</th><th scope="col">资产与来源</th><th scope="col">发现与依据</th><th scope="col">证据状态</th></tr></thead><tbody><tr v-for="item in data.items" :key="item.key"><td><span class="badge" :class="item.severity==='high'?'status-critical':'status-needs_work'">{{ item.severity==='high'?'高':'中' }}</span></td><th scope="row"><a :href="home+'/assets/'+item.assetId">{{ item.assetName }}</a><span class="table-secondary">{{ item.sourceRef || '缺少来源引用' }}</span></th><td><strong>{{ item.title }}</strong><span class="table-secondary">{{ item.detail }}</span><span class="table-secondary">{{ codes[item.code] || item.code }}</span></td><td>{{ evidence[item.evidenceState] || item.evidenceState }}<span class="table-secondary">{{ item.observedAt?formatDate(item.observedAt):'未提供观察时点' }}</span></td></tr></tbody></table></div>
       <div v-else class="empty-state"><h3>{{ data.assets.length?'本页没有匹配筛选条件的风险':'此范围暂无资产' }}</h3><p>{{ data.hasMore?'仍有后续资产待核对，请继续下一页。':'未列示发现不能证明所有来源已接入或数据安全。' }}</p><a v-if="!data.assets.length" :href="home+'/discovery'">接入数据来源</a></div>
       <details v-if="data.assets.length" class="posture-assets"><summary>本页实际核对的 {{ data.assets.length }} 项资产</summary><ul><li v-for="asset in data.assets" :key="asset.id"><a :href="home+'/assets/'+asset.id">{{ asset.name }}</a><span> · 全部已列示风险 {{ asset.findingCount }} 条（筛选前）</span></li></ul></details>
-      <div class="posture-footer"><p>{{ data.coverage }}<span class="table-secondary">本轮资产上界 #{{ data.watermarkId }}；刷新范围后纳入新增资产。此处导出仅含当前页。</span></p><div class="actions"><button type="button" class="button button-secondary" :disabled="loading || !previous.length" @click="load(previous[previous.length-1]||'',{...applied},previous.slice(0,-1))">上一页</button><button type="button" class="button button-secondary" :disabled="loading || !data.hasMore || !data.nextCursor" @click="load(data.nextCursor,{...applied},[...previous,cursor])">下一页</button><button type="button" class="button button-secondary" :disabled="loading || exporting" @click="exportPage">{{ exporting?'正在导出…':'导出本页当前证据' }}</button></div></div>
+      <PaginationBar label="数据风险分页" :previous-disabled="loading || !previous.length"
+        :next-disabled="loading || !data.hasMore || !data.nextCursor"
+        @previous="load(previous[previous.length-1]||'',{...applied},previous.slice(0,-1))"
+        @next="load(data.nextCursor,{...applied},[...previous,cursor])">
+        <strong>第 {{ previous.length+1 }} 页</strong> · {{ data.coverage }}
+        <span class="table-secondary">本轮资产上界 #{{ data.watermarkId }}；刷新范围后纳入新增资产。此处导出仅含当前页。</span>
+        <template #actions><button type="button" class="button button-secondary" :disabled="loading || exporting" @click="exportPage">{{ exporting?'正在导出…':'导出本页当前证据' }}</button></template>
+      </PaginationBar>
     </template>
   </section>
 </template>
@@ -81,7 +89,4 @@ onBeforeUnmount(() => { sequence++; controller.abort() })
 .posture-assets { padding:16px 18px; border-top:1px solid var(--line); font-size:14px; }
 .posture-assets summary { min-height:30px; cursor:pointer; color:var(--accent); }
 .posture-assets ul { display:grid; gap:8px; padding:12px 0 0 20px; overflow-wrap:anywhere; }
-.posture-footer { display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding:18px; border-top:1px solid var(--line); }
-.posture-footer>p { flex:1 1 340px; margin:0; color:var(--secondary); font-size:13px; }
-.posture-footer .actions { display:flex; flex-wrap:wrap; gap:8px; }
 </style>

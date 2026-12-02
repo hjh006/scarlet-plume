@@ -22,10 +22,19 @@ const loading = ref(true)
 const saving = ref(false)
 const loadError = ref('')
 const formError = ref('')
+const latestRevisionHref = ref('')
 const active = new AbortController()
 const selectedItemId = ref<number>()
 const selectedItem = computed(() => items.value.find(i => i.rowId === selectedItemId.value) ?? items.value[0])
-function focusItem(rowId: number) { selectedItemId.value = rowId; document.getElementById('template-row-' + rowId)?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }
+function focusItem(rowId: number) {
+  selectedItemId.value = rowId
+  const row = document.getElementById('template-row-' + rowId)
+  row?.focus({ preventScroll: true })
+  row?.scrollIntoView({
+    block: 'start',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  })
+}
 let nextRowId = 0
 
 function errorText(error: unknown) {
@@ -88,6 +97,7 @@ async function load() {
 async function publish() {
   if (saving.value || loading.value || props.workspace.role !== 'owner') return
   formError.value = ''
+  latestRevisionHref.value = ''
   const keys = items.value.map(item => item.key.trim())
   if (new Set(keys).size !== keys.length) {
     formError.value = '同一版本内，每个检查项的标识必须唯一。'
@@ -110,6 +120,17 @@ async function publish() {
     if (!active.signal.aborted) window.location.hash = pageUrl + '/' + result.id
   } catch (error) {
     formError.value = errorText(error)
+    if (props.revise && source.value && error instanceof ApiError && error.status === 409 && !active.signal.aborted) {
+      formError.value = '模板已有更新版本，本页保留当前编辑。请先核对最新版本。'
+      latestRevisionHref.value = pageUrl
+      try {
+        const { items } = await request<{ items: CheckTemplate[] }>(apiUrl + '/templates?kind=' + kind.value, { signal: active.signal })
+        const latest = items.find(template => !template.builtIn && template.key === templateKey.value)
+        if (latest) latestRevisionHref.value = pageUrl + '/' + latest.id
+      } catch {
+        // The catalog link is a fallback when the latest revision cannot be read.
+      }
+    }
   } finally {
     saving.value = false
   }
@@ -121,7 +142,7 @@ onBeforeUnmount(() => active.abort())
 
 <template>
   <a class="back-link" :href="backUrl"><Icon name="back" />返回检查模板</a>
-  <header class="page-header">
+  <header class="page-header ai-section-masthead">
     <div>
       <h1>{{ revise ? '发布模板新版本' : '新建检查模板' }}</h1>
       <p v-if="revise && source">基于{{ source.title }}的版本 {{ source.version }}。既有检查继续保留原版本。</p>
@@ -134,24 +155,38 @@ onBeforeUnmount(() => active.abort())
     <p role="alert">{{ loadError }}</p>
     <button type="button" class="button button-secondary" @click="load">重新读取</button>
   </div>
-  <div v-else class="template-form-workbench"><nav class="panel template-form-outline" aria-label="模板编辑目录"><h2>模板结构</h2><p>{{ items.length }} / 25 个检查项</p><button v-for="(item,index) in items" :key="item.rowId" type="button" :class="{active:selectedItem?.rowId === item.rowId}" @click="focusItem(item.rowId)"><span>{{ String(index+1).padStart(2,'0') }}</span>{{ item.title || '未命名检查项' }}</button></nav><form class="panel form-panel template-form" @submit.prevent="publish">
-    <div class="field">
-      <label for="template-kind">活动类型</label>
-      <select id="template-kind" v-model="kind" :disabled="revise || saving">
-        <option v-for="entry in templateKinds" :key="entry" :value="entry">{{ activityKindLabels[entry] }}</option>
-      </select>
-    </div>
-    <div class="field">
-      <label for="template-key">模板标识</label>
-      <input id="template-key" v-model="templateKey" pattern="[a-z0-9][a-z0-9_\-]{0,59}" maxlength="60" spellcheck="false"
-             :readonly="revise" required aria-describedby="template-key-hint">
-      <p id="template-key-hint" class="field-hint">使用小写字母、数字、连字符或下划线，最多 60 个字符。</p>
-    </div>
-    <div class="field">
-      <label for="template-title">模板名称</label>
-      <input id="template-title" v-model="title" maxlength="100" required>
-    </div>
-    <fieldset v-for="(item, index) in items" :key="item.rowId" :id="'template-row-' + item.rowId" class="template-fieldset" @focusin="selectedItemId = item.rowId">
+  <div v-else class="template-form-workbench">
+    <nav class="panel template-form-outline" aria-label="模板编辑目录">
+      <h2>模板结构</h2>
+      <p>{{ items.length }} / 25 个检查项</p>
+      <button v-for="(item, index) in items" :key="item.rowId" type="button"
+        :aria-pressed="selectedItem?.rowId === item.rowId" @click="focusItem(item.rowId)">
+        <span>{{ String(index + 1).padStart(2, '0') }}</span>{{ item.title || '未命名检查项' }}
+      </button>
+    </nav>
+    <form class="panel form-panel template-form" @submit.prevent="publish">
+    <section class="template-metadata" aria-labelledby="template-metadata-title">
+      <h2 id="template-metadata-title">模板信息</h2>
+      <div class="field">
+        <label for="template-title">模板名称</label>
+        <input id="template-title" v-model="title" maxlength="100" required>
+      </div>
+      <div class="template-field-pair">
+        <div class="field">
+          <label for="template-kind">活动类型</label>
+          <select id="template-kind" v-model="kind" :disabled="revise || saving">
+            <option v-for="entry in templateKinds" :key="entry" :value="entry">{{ activityKindLabels[entry] }}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="template-key">模板标识</label>
+          <input id="template-key" v-model="templateKey" pattern="[a-z0-9][a-z0-9_\-]{0,59}" maxlength="60" spellcheck="false"
+                :readonly="revise" required aria-describedby="template-key-hint">
+          <p id="template-key-hint" class="field-hint">{{ revise ? '沿用原版本的模板标识。' : '使用小写字母、数字、连字符或下划线，最多 60 个字符。' }}</p>
+        </div>
+      </div>
+    </section>
+    <fieldset v-for="(item, index) in items" :key="item.rowId" :id="'template-row-' + item.rowId" class="template-fieldset" tabindex="-1" @focusin="selectedItemId = item.rowId">
       <legend>检查项 {{ index + 1 }}</legend>
       <div class="field">
         <label :for="'item-title-' + item.rowId">检查项名称</label>
@@ -190,7 +225,11 @@ onBeforeUnmount(() => active.abort())
       <Icon name="plus" />添加检查项
     </button>
     <p v-if="items.length >= 25" class="field-hint">每个版本最多包含 25 个检查项。</p>
-    <p v-if="formError" class="message message-error form-feedback" role="alert">{{ formError }}</p>
+    <div v-if="formError" class="message message-error form-feedback">
+      <p role="alert">{{ formError }}</p>
+      <a v-if="latestRevisionHref" class="button button-secondary" :href="latestRevisionHref"
+        target="_blank" rel="noopener" title="在新标签页打开，保留本页编辑">核对最新版本</a>
+    </div>
     <div class="form-actions">
       <button class="button button-primary" type="submit" :disabled="saving">{{ saving ? '正在发布…' : '发布模板版本' }}</button>
       <a class="button button-secondary" :href="backUrl">取消</a>
@@ -199,5 +238,70 @@ onBeforeUnmount(() => active.abort())
 </template>
 
 <style scoped>
-.template-form-workbench{display:grid;grid-template-columns:170px minmax(0,1fr) 280px;gap:16px;align-items:start}.template-form{max-width:none;padding:24px;min-width:0}.template-form-outline{padding:18px 10px;position:sticky;top:84px}.template-form-outline h2,.template-form-outline p{margin:0 8px 14px}.template-form-outline h2{font-size:13px}.template-form-outline p{font-size:12px;color:var(--muted)}.template-form-outline button{display:flex;align-items:start;gap:8px;width:100%;font:inherit;font-size:12px;line-height:1.7;text-align:left;border:0;background:none;color:var(--muted);padding:12px 8px;cursor:pointer}.template-form-outline button span{color:var(--blue);font-size:12px;margin-top:3px}.template-form-outline button.active{background:var(--accent-soft);color:var(--blue);border-radius:6px}.template-fieldset{padding:18px;margin:20px 0;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--surface-subtle);scroll-margin-top:90px}.template-fieldset legend{font-size:12px;color:var(--blue);padding:0 8px}.template-preview{display:grid;gap:16px;position:sticky;top:84px}.template-preview>.panel{padding:20px}.template-preview h2{font-size:15px;margin:0 0 15px;overflow-wrap:anywhere}.template-preview p{font-size:12px;color:var(--muted);line-height:1.8}.template-preview dl{display:grid;gap:14px}.template-preview dl>div{font-size:12px;display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px}.template-preview dt{color:var(--muted)}.template-preview dd{margin:0;overflow-wrap:anywhere}.template-field-pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}.form-actions{border-top:1px solid var(--line);padding-top:18px;margin-top:20px}@media(max-width:1400px){.template-form-workbench{grid-template-columns:145px minmax(0,1fr) 250px;gap:12px}.template-form{padding:18px}.template-field-pair{grid-template-columns:1fr}}
+.template-form-workbench {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) 280px;
+  gap: 16px;
+  align-items: start;
+}
+.template-form { max-width: none; padding: 24px; min-width: 0; }
+.template-form-outline { padding: 18px 10px; position: sticky; top: 84px; }
+.template-form-outline h2, .template-form-outline p { margin: 0 8px 14px; }
+.template-form-outline h2 { font-size: var(--type-card-title); }
+.template-form-outline p { font-size: 12px; color: var(--secondary); }
+.template-form-outline button {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.template-form-outline button span { color: var(--accent); font-size: 12px; }
+.template-form-outline button:hover, .template-form-outline button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.template-metadata { display: grid; gap: 14px; }
+.template-metadata h2 { padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: var(--type-section-title); }
+.template-fieldset {
+  padding: 18px;
+  margin: 20px 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  scroll-margin-top: 90px;
+}
+.template-fieldset legend { font-size: 13px; color: var(--accent); padding: 0 8px; }
+.template-fieldset .template-field-pair { margin-top: 1rem; }
+.template-field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.template-field-pair .field { margin: 0; }
+.template-field-pair + .field { margin-top: 1rem; }
+.template-preview { display: grid; gap: 16px; position: sticky; top: 84px; }
+.template-preview > .panel { padding: 20px; }
+.template-preview h2 { font-size: var(--type-card-title); margin: 0 0 15px; overflow-wrap: anywhere; }
+.template-preview p { font-size: 12px; color: var(--secondary); line-height: 1.8; }
+.template-preview dl { display: grid; gap: 14px; }
+.template-preview dl > div { font-size: 12px; display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 8px; }
+.template-preview dt { color: var(--secondary); }
+.template-preview dd { margin: 0; overflow-wrap: anywhere; }
+.form-actions { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 20px; }
+@media (max-width: 1400px) {
+  .template-form-workbench { grid-template-columns: 145px minmax(0,1fr) 250px; gap: 12px; }
+  .template-form { padding: 18px; }
+}
+@media (max-width: 700px) {
+  .template-field-pair { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

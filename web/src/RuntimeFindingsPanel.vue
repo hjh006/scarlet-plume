@@ -44,24 +44,30 @@ const filtered = computed(() => props.findings.filter(finding =>
       <span v-if="findings.length" class="api-secondary">已登记 {{ findings.length }} 项</span>
     </div>
     <div v-if="findings.length" class="filter-bar runtime-findings-filters">
-      <label for="runtime-finding-rule">触发规则</label>
-      <select id="runtime-finding-rule" v-model="rule" @change="limit = 25">
-        <option value="">全部规则</option>
-        <option v-for="(label, value) in runtimeRuleLabels" :key="value" :value="value">{{ label }}</option>
-      </select>
-      <label for="runtime-finding-status">检查状态</label>
-      <select id="runtime-finding-status" v-model="status" @change="limit = 25">
-        <option value="">全部状态</option>
-        <option value="open">未闭环</option>
-        <option v-for="(label, value) in checkStatusLabels" :key="value" :value="value">{{ label }}</option>
-      </select>
-      <label for="runtime-risk-filter">风险等级</label>
-      <select id="runtime-risk-filter" v-model="severity" @change="limit = 25">
-        <option value="">全部等级</option>
-        <option value="pending">待研判</option>
-        <option v-for="(label, value) in runtimeRiskSeverityLabels" :key="value" :value="value">{{ label }}</option>
-      </select>
-      <label class="runtime-overdue-filter"><input v-model="overdueOnly" type="checkbox" @change="limit = 25">仅逾期</label>
+      <div class="field">
+        <label for="runtime-finding-rule">触发规则</label>
+        <select id="runtime-finding-rule" v-model="rule" @change="limit = 25">
+          <option value="">全部规则</option>
+          <option v-for="(label, value) in runtimeRuleLabels" :key="value" :value="value">{{ label }}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="runtime-finding-status">检查状态</label>
+        <select id="runtime-finding-status" v-model="status" @change="limit = 25">
+          <option value="">全部状态</option>
+          <option value="open">未闭环</option>
+          <option v-for="(label, value) in checkStatusLabels" :key="value" :value="value">{{ label }}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="runtime-risk-filter">风险等级</label>
+        <select id="runtime-risk-filter" v-model="severity" @change="limit = 25">
+          <option value="">全部等级</option>
+          <option value="pending">待研判</option>
+          <option v-for="(label, value) in runtimeRiskSeverityLabels" :key="value" :value="value">{{ label }}</option>
+        </select>
+      </div>
+      <label class="filter-check"><input v-model="overdueOnly" type="checkbox" @change="limit = 25">仅逾期</label>
     </div>
     <details class="runtime-findings-help">
       <summary>触发规则与取证范围</summary>
@@ -102,7 +108,7 @@ const filtered = computed(() => props.findings.filter(finding =>
             </td>
             <td role="cell">
               <span class="api-cell-label" aria-hidden="true">风险研判</span>
-              <strong>{{ riskFor(finding) ? runtimeRiskSeverityLabels[riskFor(finding)!.severity] + '风险' : '待研判' }}</strong><span v-if="riskFor(finding)" class="api-secondary">{{ riskFor(finding)!.ownerTeam }} · {{ riskFor(finding)!.dueDate || '未设期限' }}</span><span v-if="isOverdue(finding)" class="badge status-needs_work">已逾期</span>
+              <strong>{{ riskFor(finding) ? runtimeRiskSeverityLabels[riskFor(finding)!.severity] + '风险' : '待研判' }}</strong><span v-if="riskFor(finding)" class="api-secondary">{{ riskFor(finding)!.ownerTeam }} · {{ riskFor(finding)!.dueDate || '未设期限' }}</span><span v-if="isOverdue(finding)" class="badge status-critical">已逾期</span>
             </td>
             <td role="cell">
               <span class="api-cell-label" aria-hidden="true">复测与复核</span>
@@ -132,11 +138,8 @@ const filtered = computed(() => props.findings.filter(finding =>
 </template>
 
 <style scoped>
-.runtime-risk-workbench{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:start;border-top:1px solid var(--line)}.runtime-risk-ledger{min-width:0}.runtime-risk-rail{border-left:1px solid var(--line);display:grid;gap:0}.runtime-risk-selected-proof{padding:18px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.8;overflow-wrap:anywhere}.runtime-risk-selected-proof h3{font-size:14px;margin-bottom:10px}.runtime-risk-selected-proof .button{margin-top:14px}.runtime-risk-caution{margin-top:12px;background:var(--warning-soft);color:var(--warning);padding:10px;border-radius:6px}.runtime-risk-select{background:none;border:0;padding:0;color:var(--ink);font-size:12px;text-align:left;cursor:pointer}.runtime-risk-select:hover{color:var(--accent);text-decoration:underline}.runtime-risk-selected{background:var(--accent-soft)}.runtime-risk-selected>th{box-shadow:inset 2px 0 var(--accent)}.runtime-findings-table{min-width:740px!important}.runtime-findings-help{margin:0!important;border-radius:0!important;padding:12px 18px!important;font-size:12px}.runtime-findings-help p{font-size:12px!important}.runtime-findings-filters{padding:12px 18px!important;background:var(--surface-subtle)!important}.runtime-findings .api-table-frame{border-radius:0}.runtime-risk-selected-proof :deep(.detection-facts){font-size:12px;max-width:none}.runtime-risk-selected-proof :deep(.detection-facts summary){min-height:36px}.runtime-risk-selected-proof :deep(.runtime-risk-form label){font-size:12px}@media(min-width:1100px) and (max-width:1400px){.runtime-risk-workbench{grid-template-columns:minmax(0,1fr) 280px}}
+.runtime-risk-workbench{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:start;border-top:1px solid var(--line)}.runtime-risk-ledger{min-width:0}.runtime-risk-rail{border-left:1px solid var(--line);display:grid;gap:0}.runtime-risk-selected-proof{padding:18px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.8;overflow-wrap:anywhere}.runtime-risk-selected-proof h3{font-size:14px;margin-bottom:10px}.runtime-risk-selected-proof .button{margin-top:14px}.runtime-risk-caution{margin-top:12px;background:var(--warning-soft);color:var(--warning);padding:10px;border-radius:6px}.runtime-risk-select{background:none;border:0;padding:0;color:var(--ink);font-size:12px;text-align:left;cursor:pointer}.runtime-risk-select:hover{color:var(--accent);text-decoration:underline}.runtime-risk-selected{background:var(--accent-soft)}.runtime-risk-selected>th{box-shadow:inset 2px 0 var(--accent)}.runtime-findings-table{min-width:740px!important}.runtime-findings-help{margin:0!important;border-radius:0!important;padding:12px 18px!important;font-size:12px}.runtime-findings-help p{font-size:12px!important}.runtime-findings .api-table-frame{border-radius:0}.runtime-risk-selected-proof :deep(.detection-facts){font-size:12px;max-width:none}.runtime-risk-selected-proof :deep(.detection-facts summary){min-height:36px}.runtime-risk-selected-proof :deep(.runtime-risk-form label){font-size:12px}@media(min-width:1100px) and (max-width:1400px){.runtime-risk-workbench{grid-template-columns:minmax(0,1fr) 280px}}
 
-.runtime-findings-filters { padding: 0 0 .65rem; border: 0; }
-.runtime-findings-filters select { min-width: 0; }
-.runtime-overdue-filter { display: inline-flex; align-items: center; gap: .35rem; }
 .runtime-findings-help { margin: .25rem 0 .75rem; padding: .55rem .75rem; border-radius: .4rem; background: var(--surface-subtle); }
 .runtime-findings-help summary { min-height: 1.8rem; color: var(--api-blue-deep); cursor: pointer; font-weight: 700; }
 .runtime-findings-help p { margin-top: .45rem; color: var(--api-quiet); font-size: .875rem; }

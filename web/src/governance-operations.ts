@@ -11,10 +11,37 @@ export interface GovernanceEvidence {id:number;checkId:number;kind:string;source
 export interface GovernanceHistory {id:number;action:string;note:string;actorId:number;actor:string;createdAt:string;revision:number;snapshotDigest:string}
 export interface GovernanceReceipt {purpose:string;evidenceId:number;system?:string}
 export interface GovernanceInput {revision?:number;kind:GovernanceKind;title:string;owner:string;activityId?:number;checkIds:number[];evidenceIds:number[];regulationIds:string[];applicability:string;applicabilityReason:string;details:Record<string,unknown>;receipts:GovernanceReceipt[]}
-export interface GovernanceRecord extends GovernanceInput {id:number;revision:number;status:string;createdBy:number;updatedBy:number;createdAt:string;updatedAt:string;contributors:number[];withdrawing:boolean;regulations:GovernanceRegulation[];evidence:GovernanceEvidence[];evidenceIssues?:string[];deadlines:GovernanceDeadline[];history:GovernanceHistory[];historyNextCursor?:number;historyHasMore:boolean;boundary:string}
+export interface GovernanceRecord extends GovernanceInput {id:number;revision:number;status:string;createdBy:number;updatedBy:number;createdAt:string;updatedAt:string;contributors:number[];canReview?:boolean;withdrawing:boolean;regulations:GovernanceRegulation[];evidence:GovernanceEvidence[];evidenceIssues?:string[];deadlines:GovernanceDeadline[];history:GovernanceHistory[];historyNextCursor?:number;historyHasMore:boolean;boundary:string}
 export interface GovernancePage<T> {items:T[];nextCursor?:number;hasMore:boolean}
+export interface GovernanceActivityScope { id:number;name:string;kind:string;assetId:number;assetName:string }
+export interface GovernanceRecordPage extends GovernancePage<GovernanceRecord> { scope?:GovernanceActivityScope }
 export interface GovernanceCatalog {regulations:GovernanceRegulation[];kinds:string[];statuses:string[];boundary:string}
 export interface GovernanceDraft {revision:number;kind:GovernanceKind;title:string;owner:string;activityId:string;checkIds:string;evidenceIds:string;regulationIds:string[];applicability:string;applicabilityReason:string;details:Record<string,string|boolean>;receipts:GovernanceReceipt[]}
+interface GovernanceIncidentSource {checkId:number;evidenceId?:number}
+
+export function governanceIncidentSource(query:URLSearchParams):GovernanceIncidentSource {
+  const readID=(key:string,required=false)=>{
+    const values=query.getAll(key)
+    if(!required && !values.length)return undefined
+    const value=values[0]
+    if(values.length!==1 || !value || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+      throw new Error('来源检查或证据编号无效，请从检查详情重新进入。')
+    }
+    return Number(value)
+  }
+  if(query.getAll('create').join(',')!=='1')throw new Error('事件登记入口无效，请从检查详情重新进入。')
+  return {checkId:readID('checkId',true)!,evidenceId:readID('evidenceId')}
+}
+
+export function verifyGovernanceIncidentSource(source:GovernanceIncidentSource,scope:{id:number;assetId:number},check:{id:number;assetId:number;activity?:{id:number};evidence?:{id:number}[]}) {
+  if(check.id!==source.checkId || check.activity?.id!==scope.id || check.assetId!==scope.assetId) {
+    throw new Error('来源检查不属于当前处理活动及资产，请从本活动检查详情重新进入。')
+  }
+  if(source.evidenceId && !check.evidence?.some(item=>item.id===source.evidenceId)) {
+    throw new Error('指定证据不属于来源检查，请从检查详情选择证据。')
+  }
+}
+
 interface Field {key:string;label:string;type?:'text'|'textarea'|'list'|'date'|'number'|'checkbox'|'select';required?:boolean;max?:number;options?:Record<string,string>;help?:string}
 const statusOptions={unknown:'待核定',present:'已观察到',absent:'未观察到',not_applicable:'经判断不适用'}
 export const governanceFields:Record<GovernanceKind,Field[]>={
@@ -125,7 +152,7 @@ export function governancePayload(draft:GovernanceDraft):GovernanceInput {
   return {...(draft.revision?{revision:draft.revision}:{}),kind:draft.kind,title:draft.title.trim(),owner:draft.owner.trim(),...(activity?{activityId:Number(activity)}:{}),checkIds,evidenceIds,regulationIds:[...draft.regulationIds],applicability:draft.applicability,applicabilityReason:draft.applicabilityReason.trim(),details,receipts}
 }
 export function governanceActions(record:GovernanceRecord,role:string):string[] {
-  if(record.status==='in_review')return ['owner','reviewer'].includes(role)?['approve','request_changes']:[]
+  if(record.status==='in_review')return record.canReview && ['owner','reviewer'].includes(role)?['approve','request_changes']:[]
   if(!['owner','operator'].includes(role))return []
   if(record.kind==='consent' && record.status==='completed')return ['withdraw']
   if(record.status==='withdrawal_pending')return ['submit']

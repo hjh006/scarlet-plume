@@ -1,0 +1,255 @@
+/* Paired ImageGen artwork and layouts for the console. */
+:root {
+  --paper: #0a1423;
+  --surface: #101d30;
+  --surface-subtle: #142641;
+  --nav-surface: #081322;
+  --line: #2b415b;
+  --masthead-start: #111f33;
+  --masthead-end: #0b203a;
+  --masthead-edge: #4984ca;
+  --technical-edge: #61c4e8;
+  --report-edge: #9ea8ff;
+  --art-overview: url('./assets/console-redesign/overview-dark.webp');
+  --art-security: url('./assets/console-redesign/security-dark.webp');
+  --art-data: url('./assets/console-redesign/data-dark.webp');
+  --art-governance: url('./assets/console-redesign/governance-dark.webp');
+  --art-evidence: url('./assets/console-redesign/evidence-dark.webp');
+  --art-engineering: url('./assets/console-redesign/engineering-dark.webp');
+}
+:root[data-theme="light"] {
+  --paper: #eef4fc;
+  --nav-surface: #f4f8ff;
+  --line: #cbd9eb;
+  --masthead-start: #fbfdff;
+  --masthead-end: #deebfa;
+  --masthead-edge: #467ccc;
+  --technical-edge: #057b9a;
+  --report-edge: #646bc0;
+  --art-overview: url('./assets/console-redesign/overview-light.webp');
+  --art-security: url('./assets/console-redesign/security-light.webp');
+  --art-data: url('./assets/console-redesign/data-light.webp');
+  --art-governance: url('./assets/console-redesign/governance-light.webp');
+  --art-evidence: url('./assets/console-redesign/evidence-light.webp');
+  --art-engineering: url('./assets/console-redesign/engineering-light.webp');
+}
+
+.desktop-design .main-content {
+  --page-art: var(--art-governance);
+  --page-edge: var(--masthead-edge);
+}
+.main-content:is([data-page='overview'], [data-page='scenarios']) { --page-art: var(--art-overview); }
+.main-content:is([data-page='ai-data-security'], [data-page='tools'], [data-page='assets'], [data-page='asset-catalog'], [data-page='classification'], [data-page='data-flows'], [data-page='discovery']) { --page-art: var(--art-data); }
+.main-content:is([data-page='ai-gateway'], [data-page='integrations'], [data-page='api-security'], [data-page='api-lifecycle'], [data-page='runtime-policies'], [data-page='automation']) {
+  --page-art: var(--art-engineering);
+  --page-edge: var(--technical-edge);
+}
+.main-content:is([data-page='audit'], [data-page='operations'], [data-page='security-platform'], [data-page='validation']) {
+  --page-art: var(--art-security);
+  --page-edge: var(--technical-edge);
+}
+.main-content:is([data-page='reports'], [data-page='assessments'], [data-page='checks'], [data-page='templates']) {
+  --page-art: var(--art-evidence);
+  --page-edge: var(--report-edge);
+}
+.main-content[data-page='ai-security'] { --page-art: var(--art-security); }
+.main-content[data-page='ai-security'][data-mode='evidence'] {
+  --page-art: var(--art-evidence);
+  --page-edge: var(--report-edge);
+}
+.endpoint-discovery[data-view='tools'] { --page-art: url('./assets/console-redesign/shadow-ai.webp'); }
+.endpoint-discovery[data-view='skills'] {
+  --page-art: url('./assets/console-redesign/endpoint-skills.webp');
+  --page-edge: var(--technical-edge);
+}
+.host-protection-hero { --page-art: url('./assets/host-protection-hero-dark.webp'); }
+:root[data-theme="light"] .host-protection-hero { --page-art: url('./assets/host-protection-hero-light.webp'); }
+.main-content[data-record='form'] { --page-art: var(--art-evidence); }
+
+@media screen {
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1),
+  .public-main .workspace-picker-header {
+    --masthead-padding: clamp(16px, 2.3vw, 28px);
+    --masthead-art-width: clamp(90px, 18%, 222px);
+    position: relative;
+    isolation: isolate;
+    min-height: 115px;
+    padding: var(--masthead-padding);
+    padding-inline-end: calc(var(--masthead-art-width) + var(--masthead-padding));
+    flex-wrap: wrap;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--page-edge, var(--masthead-edge));
+    border-radius: var(--radius);
+    background: linear-gradient(105deg, var(--masthead-start) 54%, var(--masthead-end));
+  }
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1)::before,
+  .public-main .workspace-picker-header::before {
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    inset-inline-end: 0;
+    inline-size: var(--masthead-art-width);
+    content: '';
+    pointer-events: none;
+    background: var(--page-art, var(--art-engineering)) center / auto min(122%, 160px) no-repeat;
+    mask-image: radial-gradient(ellipse closest-side, #000 61%, transparent);
+    mask-composite: intersect;
+  }
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1) > :has(h1) {
+    min-width: 0;
+    max-width: min(100%, 66ch);
+    overflow-wrap: anywhere;
+  }
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1) :is(.button, .page-actions, .actions, .automation-actions, .hero-actions) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1) h1 {
+    letter-spacing: -.02em;
+    line-height: 1.3;
+  }
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1) p { line-height: 1.65; }
+  .desktop-design .main-content .page-header.knowledge-hero {
+    --masthead-art-width: min(40%, 395px);
+    min-height: 190px;
+  }
+  .desktop-design .main-content .page-header.knowledge-hero::before { background-size: auto min(136%, 265px); }
+  .desktop-design .main-content .page-header:is(.endpoint-hero, .host-protection-hero)::before {
+    inset-inline-end: 8px;
+    background-size: contain;
+    mask-image: none;
+  }
+  .desktop-design .main-content .page-header.knowledge-hero .hero-actions { margin-top: 18px; }
+  .desktop-design .main-content .page-header.workflow-header,
+  .desktop-design .main-content[data-page='scenarios'] .scenario-header { margin-bottom: 0; }
+  .desktop-design .main-content .page-header.workflow-header {
+    --masthead-art-width: min(32%, 320px);
+    min-height: 145px;
+  }
+  .desktop-design .main-content .workflow-header p { max-width: 52ch; }
+
+  .desktop-design .main-content :is(.ai-security-tabs, .inventory-tabs, .capability-tabs, .api-context-tabs, .check-detail-tabs, .scenario-check-task-nav, .audit-tabs, .flow-tabs, .operations-tabs) {
+    gap: 5px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .desktop-design .main-content :is(.ai-security-tabs, .inventory-tabs, .capability-tabs, .api-context-tabs, .check-detail-tabs, .scenario-check-task-nav, .audit-tabs, .flow-tabs, .operations-tabs) > :is(a, button) {
+    min-height: var(--control-height);
+    border-radius: calc(var(--control-radius) - 2px);
+  }
+  .desktop-design .main-content :is(.audit-tabs, .flow-tabs, .operations-tabs) > .button {
+    border-color: transparent;
+    color: var(--secondary);
+    background: transparent;
+    box-shadow: none;
+  }
+  .desktop-design .main-content :is(.audit-tabs, .flow-tabs, .operations-tabs) > .button:hover {
+    color: var(--accent-hover);
+    background: var(--surface-subtle);
+  }
+  .desktop-design .main-content :is(.ai-security-tabs, .inventory-tabs, .capability-tabs, .api-context-tabs, .check-detail-tabs, .scenario-check-task-nav, .audit-tabs, .flow-tabs, .operations-tabs) > :is([aria-pressed='true'], [aria-current='page'], [aria-selected='true']) {
+    border-color: transparent;
+    color: var(--accent);
+    background: var(--accent-soft);
+    box-shadow: inset 0 -2px var(--page-edge);
+  }
+  .desktop-design .main-content :is(.panel-heading, .ai-security-heading, .api-panel-heading, .overview-panel-heading):not(:where(.report-document .panel-heading)) {
+    border-block-end: 0;
+  }
+  .desktop-design .main-content :is(.data-table, .scoped-report-table) thead {
+    background: var(--surface-subtle);
+  }
+  .desktop-design .main-content :is(.data-table, .scoped-report-table) tbody > tr:hover {
+    background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+  }
+
+  .desktop-design .main-content :is(.report-document, .assessment-question, .check-create-summary > .panel, .template-editor-heading) {
+    border-top: 2px solid color-mix(in srgb, var(--report-edge) 55%, var(--line));
+  }
+  .desktop-design .main-content .report-document-header {
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(95deg, var(--surface-subtle), var(--surface));
+  }
+  .desktop-design .main-content :is(.report-contents, .assessment-directory, .question-evidence-inspector) {
+    border-inline-start-color: var(--report-edge);
+  }
+
+  .desktop-design .main-content :is(.runtime-stage-rail, .assessment-workflow) {
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .desktop-design .main-content .overview-heading { margin-bottom: 20px; }
+
+  .public-main .workspace-picker-header {
+    display: grid;
+    justify-items: start;
+    text-align: start;
+  }
+  .workspace-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .workspace-list > :is(.workspace-row, .empty-state) {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .workspace-list > .workspace-row:hover { border-color: var(--masthead-edge); }
+  .workspace-list > .empty-state { grid-column: 1 / -1; }
+  .workspace-row .workspace-row-name { overflow-wrap: anywhere; }
+  .public-main-login .login-intro {
+    background: radial-gradient(ellipse at 72% 70%, var(--masthead-end), var(--paper) 67%);
+  }
+  .public-main-login .login-intro::before {
+    position: absolute;
+    inset: 28% 0 0;
+    display: block;
+    content: '';
+    background: var(--art-overview) center / cover no-repeat;
+    mask-image: radial-gradient(ellipse 55% 54% at 50% 50%, #000 44%, transparent 94%);
+  }
+  .public-main-login .login-form-region { background: var(--paper); }
+  .public-main-login .login-panel {
+    max-width: 420px;
+    padding: clamp(20px, 3vw, 36px);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--surface);
+  }
+}
+
+@media screen and (max-width: 740px) {
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1),
+  .public-main .workspace-picker-header { --masthead-art-width: clamp(68px, 25%, 105px); }
+  .desktop-design .main-content :is(.page-header, .api-masthead, .overview-heading):has(h1)::before,
+  .public-main .workspace-picker-header::before {
+    inset-block: 50% auto;
+    aspect-ratio: 1;
+    transform: translateY(-50%);
+    background-size: cover;
+  }
+  .desktop-design .main-content .page-header.knowledge-hero {
+    --masthead-art-width: clamp(85px, 30%, 142px);
+    min-height: 0;
+  }
+  .desktop-design .main-content .page-header.knowledge-hero::before { background-size: cover; }
+  .desktop-design .main-content .page-header.workflow-header {
+    --masthead-art-width: clamp(68px, 25%, 105px);
+    min-height: 105px;
+  }
+  .desktop-design .main-content .overview-heading { flex-direction: column; align-items: flex-start; }
+  .public-main-login .login-intro::before { inset: 0 0 0 42%; opacity: .56; }
+  .desktop-design .main-content :is(.api-scan-layout, .api-detail-layout, .runtime-route-workbench, .operations-master-detail, .overview-primary-grid, .overview-secondary-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-list { grid-template-columns: minmax(0, 1fr); }
+}

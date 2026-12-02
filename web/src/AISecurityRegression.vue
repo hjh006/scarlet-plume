@@ -4,6 +4,7 @@ import { ApiError, describeError, mutationNeedsReadback, formatDate, request } f
 import { aiDecisionLabel, aiString, type AISecurityBundle } from './ai-security'
 import { aiText, type AIRecord } from './ai-security-editor'
 import AISecurityEvidence from './AISecurityEvidence.vue'
+import AISecurityExecutionRegression from './AISecurityExecutionRegression.vue'
 import AISecurityHistory from './AISecurityHistory.vue'
 import { aiHistoryRecordId, type AIHistoryPage } from './ai-security-history'
 
@@ -137,6 +138,7 @@ function gateLabel(item: AIRecord) {
 </script>
 
 <template>
+  <AISecurityExecutionRegression :base="base" :published-digest="bundle.publishedDigest" @session-expired="emit('sessionExpired')" />
   <p v-if="error" class="message message-error" role="alert">{{ error }}</p>
   <p v-if="feedback" class="message message-success" role="status">{{ feedback }}</p>
   <section class="panel" :aria-busy="loading || !!busy">

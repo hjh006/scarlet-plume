@@ -1,11 +1,23 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { AssessmentFact } from './assessments'
 import type { WorkbenchItem } from './classification-workbench'
+import type { AIWorkflowKind } from './ai-workflows'
 
-export interface ScenarioContext { assetId: string; activityId: string; scene: string; task: string }
+export interface ScenarioContext { assetId: string; activityId: string; scene: string; task: string; workflow?: AIWorkflowKind }
 type ContextUpdate = Partial<ScenarioContext>
 export const scenarioScopeEvent = 'scarlet-scenario-scope'
 const positiveID = (value: string | null | undefined) => value && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value)) ? value : ''
+
+export function readAIWorkflow(value: string | null): AIWorkflowKind | '' {
+  return value === 'security' || value === 'data' ? value : ''
+}
+
+export function withAIWorkflow(page: string, workflow: AIWorkflowKind | '') {
+  const [path, rawQuery = ''] = page.split('?')
+  const query = new URLSearchParams(rawQuery)
+  query.set('workflow', workflow)
+  return `${path}?${query}`
+}
 
 export function readScenarioContext(slug: string): ScenarioContext {
   const [path, rawQuery = ''] = window.location.hash.split('?')
@@ -14,7 +26,8 @@ export function readScenarioContext(slug: string): ScenarioContext {
   try { currentSlug = decodeURIComponent(parts[1] ?? '') } catch { /* Invalid route has no usable scope. */ }
   if (currentSlug !== slug) return { assetId: '', activityId: '', scene: '', task: '' }
   const query = new URLSearchParams(rawQuery)
-  return { assetId: positiveID(query.get('assetId')), activityId: positiveID(query.get('activityId')), scene: parts[2] === 'scenarios' ? parts[3] ?? '' : query.get('scene') ?? '', task: parts[2] === 'scenarios' ? parts[4] ?? '' : query.get('task') ?? '' }
+  const workflow = readAIWorkflow(query.get('workflow'))
+  return { assetId: positiveID(query.get('assetId')), activityId: positiveID(query.get('activityId')), scene: parts[2] === 'scenarios' ? parts[3] ?? '' : query.get('scene') ?? '', task: parts[2] === 'scenarios' ? parts[4] ?? '' : query.get('task') ?? '', ...(workflow ? { workflow } : {}) }
 }
 
 export function scenarioContextHref(slug: string, page: string, update: ContextUpdate = {}, context = readScenarioContext(slug)) {
@@ -32,6 +45,7 @@ export function scenarioContextHref(slug: string, page: string, update: ContextU
     if (value) query.set(key, value)
     else query.delete(key)
   }
+  if (context.workflow && !query.has('workflow')) query.set('workflow', context.workflow)
   if (path.startsWith('scenarios/')) { query.delete('scene'); query.delete('task') }
   else {
     if ('scene' in update) {

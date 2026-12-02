@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
     <header class="api-masthead api-masthead--detail">
       <div class="api-masthead-copy">
         <p class="api-scan-index">API 安全</p>
-        <h1>{{ view === 'monitor' ? 'API 流量监测' : view === 'findings' ? '运行时风险研判' : '运行时观测' }}</h1>
+        <h1>{{ view === 'monitor' ? 'API 流量监测' : view === 'findings' ? '运行时风险研判' : 'API 运行时观测' }}</h1>
         <p class="api-scan-context">通过独立采集 Agent 观测服务入口，也可接入既有网关日志和 OTLP 应用追踪。按服务别名与最新 OpenAPI 契约对照。</p>
       </div>
       <div class="page-actions api-runtime-actions">

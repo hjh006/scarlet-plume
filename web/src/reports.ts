@@ -67,3 +67,35 @@ export interface ReportOperations {
 }
 
 export interface ReportAssessmentReferences {items:{id:number;kind:string;title:string;status:string;activityId:number;templateRevisionId:number;revision:number;updatedAt:string;stale:boolean;reassessmentPending:boolean}[];truncated:boolean;basis:string}
+export interface ReportGovernanceReferences {
+  items: {
+    id: number
+    kind: import('./governance-operations').GovernanceKind
+    title: string
+    status: string
+    revision: number
+    updatedAt: string
+    evidenceRefs: number
+    receiptRefs: number
+    checks?: { id: number; code: string; status: import('./workflow').Check['status'] }[]
+  }[]
+  truncated: boolean
+  basis: string
+}
+
+export interface ReportAIRuntimeReceipt {
+  id: number
+  sourceId: number
+  evidenceId: number
+  evidenceKind: 'observation' | 'retest'
+  applicationId: string
+  catalogDigest: string
+  stage: string
+  kind: string
+  outcome: string
+  executionStatus: string
+  stoppedGatewayTaskId?: string
+  gatewayTaskStoppedAt?: string
+  gatewayCredentialId?: number
+  gatewayCredentialRevokedAt?: string
+}

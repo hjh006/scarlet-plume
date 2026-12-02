@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readScenarioContext, scenarioContextHref } from './scenario-context.ts'
+import { readScenarioContext, scenarioContextHref, withAIWorkflow } from './scenario-context.ts'
 
 function mockLocation(t, hash) {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -93,4 +93,26 @@ test('navigation within one scene retains the valid task and scope', t => {
   assert.equal(destination.get('activityId'), '10')
   assert.equal(destination.get('scene'), 'personal')
   assert.equal(destination.get('task'), 'pia')
+})
+
+test('AI workflow links preserve the selected activity across shared tools and scenario tasks', t => {
+  mockLocation(t, '#/workspace/activities?workflow=data&scene=ai&assetId=3&activityId=30')
+  const href = scenarioContextHref('workspace', 'scenarios/crossborder/assessment')
+  window.location.hash = href
+  assert.deepEqual(readScenarioContext('workspace'), { assetId: '3', activityId: '30', scene: 'crossborder', task: 'assessment', workflow: 'data' })
+  const report = query(scenarioContextHref('workspace', 'reports?scene=domestic'))
+  assert.equal(report.get('workflow'), 'data')
+  assert.equal(report.get('activityId'), '30')
+  assert.equal(report.has('task'), false)
+})
+
+test('explicit workflow changes preserve parameters while another workspace inherits no context', t => {
+  mockLocation(t, '#/workspace/activities?workflow=data&assetId=3&activityId=30')
+  const security = query(scenarioContextHref('workspace', withAIWorkflow('ai-gateway?tab=audit', 'security')))
+  assert.equal(security.get('workflow'), 'security')
+  assert.equal(security.get('tab'), 'audit')
+  assert.equal(security.get('activityId'), '30')
+  const unscoped = query(scenarioContextHref('workspace', withAIWorkflow('overview', '')))
+  assert.equal(unscoped.get('workflow'), '')
+  assert.equal(scenarioContextHref('other', 'activities'), '#/other/activities')
 })

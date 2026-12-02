@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PaginationBar from './PaginationBar.vue'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ApiError, describeError, formatDate, request, workspacePath, type Workspace } from './api'
 import { gatewayIdentityDraft, gatewayIdentityPayload, gatewayPublicURLs, gatewayRoleLabels, type GatewayGroupRole, type GatewayIdentity, type GatewayIdentityDraft, type GatewayIdentityUser } from './ai-gateway'
@@ -111,20 +112,27 @@ onUnmounted(()=>{clearToken();controller.abort()})
         </div>
         <div v-if="users.length" class="table-scroll" role="region" aria-label="联邦账号状态" tabindex="0"><table class="data-table identity-account-table"><thead><tr><th scope="col">账号</th><th scope="col">外部主体</th><th scope="col">状态与角色</th><th scope="col">组声明</th><th scope="col" class="table-date">更新时间</th></tr></thead><tbody><tr v-for="user in users" :key="user.id"><th scope="row">{{ user.displayName || user.userName }}<span class="table-secondary">{{ user.userName }}</span></th><td><code>{{ user.externalId }}</code></td><td><span class="badge" :class="user.active?'status-verified':'status-draft'">{{ user.active?'已开通':'已停用' }}</span><span class="table-secondary">{{ gatewayRoleLabels[user.role as keyof typeof gatewayRoleLabels] || user.role || '无当前授权' }}</span></td><td><details v-if="user.groups.length"><summary>核对 {{ user.groups.length }} 个组</summary><ul class="identity-group-list"><li v-for="group in user.groups" :key="group"><code>{{ group }}</code></li></ul></details><span v-else>无组声明</span></td><td class="table-date"><time :datetime="user.updatedAt" :title="user.updatedAt">{{ formatDate(user.updatedAt) }}</time></td></tr></tbody></table></div>
         <p v-else-if="usersReadAt && !usersError && !usersLoading" class="empty-state">已应用条件没有匹配的联邦账号。</p>
-        <div v-if="usersReadAt" class="ai-security-pagination"><button type="button" class="button button-secondary" :disabled="usersLoading || !usersPrevious.length" @click="loadUsers(usersPrevious[usersPrevious.length-1] || '',usersPrevious.slice(0,-1))">上一页</button><button type="button" class="button button-secondary" :disabled="usersLoading || !usersHasMore || !usersNext" @click="loadUsers(usersNext,[...usersPrevious,usersCursor])">下一页</button><p>第 {{ usersPrevious.length+1 }} 页 · 每页最多 50 个 · {{ usersHasMore?'仍有后续账号':'已到当前条件最后一页' }}</p></div>
+        <PaginationBar v-if="usersReadAt" label="企业身份分页"
+  :previous-disabled="usersLoading || !usersPrevious.length" :next-disabled="usersLoading || !usersHasMore || !usersNext"
+  @previous="loadUsers(usersPrevious[usersPrevious.length-1] || '',usersPrevious.slice(0,-1))" @next="loadUsers(usersNext,[...usersPrevious,usersCursor])"><strong>第 {{ usersPrevious.length+1 }} 页</strong> · 每页最多 50 个 · {{ usersHasMore?'仍有后续账号':'已到当前条件最后一页' }}</PaginationBar>
       </section>
     </template>
   </template>
 </template>
 
 <style scoped>
+.ai-gateway-group-row > .field,
+.ai-gateway-address > .field { margin-block: 0; }
+.ai-gateway-group-row > .button,
+.ai-gateway-address > .button { min-height: var(--control-height); }
 .identity-accounts .message {margin:16px 20px}
 .identity-accounts .message button {margin:8px 0 0;display:block}
 .identity-account-summary {display:grid;gap:14px}
 .identity-account-summary p {margin:0}
 .identity-counts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:0}
-.identity-counts dt {color:var(--secondary);font-size:13px}
-.identity-counts dd {margin:6px 0 0;font-size:23px;font-weight:600;line-height:1.4;font-variant-numeric:tabular-nums}
+.identity-counts > div {display:flex;flex-direction:column;gap:6px;min-width:0}
+.identity-counts dt {color:var(--secondary);font-size:var(--type-meta);overflow-wrap:anywhere}
+.identity-counts dd {margin:auto 0 0;font-size:var(--type-metric);font-weight:650;line-height:1.2;letter-spacing:-.02em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .identity-filter-draft {padding:10px 12px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:4px}
 .identity-account-table {min-width:880px;table-layout:fixed}
 .identity-account-table th:first-child {width:24%}
@@ -137,5 +145,9 @@ onUnmounted(()=>{clearToken();controller.abort()})
 .identity-account-table summary {color:var(--accent);cursor:pointer}
 .identity-group-list {margin:6px 0 0;padding-left:18px;line-height:1.8}
 .identity-group-list li+li {margin-top:6px}
-@media(max-width:480px){.identity-counts{gap:12px}.identity-counts dt{font-size:12px}.identity-counts dd{font-size:21px}.identity-accounts .message{margin:16px}}
+@media (max-width: 650px) {
+  .ai-gateway-group-row > .button,
+  .ai-gateway-address > .button { justify-self: start; }
+}
+@media(max-width:480px){.identity-counts{gap:12px}.identity-accounts .message{margin:16px}}
 </style>

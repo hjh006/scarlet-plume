@@ -82,6 +82,6 @@ export function automationRunDetail(run: AutomationRun, managed = false) {
 
 export function automationRunClass(status: AutomationRun['status']) {
   if (status === 'success') return 'status-verified'
-  if (status === 'error') return 'status-in_review'
+  if (status === 'error') return 'status-critical'
   return 'status-draft'
 }

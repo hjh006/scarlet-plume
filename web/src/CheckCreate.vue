@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { activityCheckHints, activityKindLabels, type Activity, type ActivityPage } from './activity'
+import { readRuntimeCheckIntent, runtimeCheckIntentQuery } from './ai-security-runtime'
 import { ApiError, describeError, request, workspacePath, type Asset, type AssetPage, type Workspace } from './api'
 import type { CheckTemplate } from './template'
 import TemplateCriteria from './TemplateCriteria.vue'
@@ -15,6 +16,7 @@ const apiUrl = workspacePath(props.workspace.slug)
 const home = `#/${encodeURIComponent(props.workspace.slug)}`
 const { context, href, setScope } = useScenarioContext(props.workspace.slug)
 const incomingActivityId = props.activityContext || context.value.activityId
+const receiptIntent = readRuntimeCheckIntent(window.location.hash.split('?')[1] ?? '')
 const pageUrl = computed(() => href('checks'))
 const cancelUrl = computed(() => incomingActivityId ? href('activities/' + encodeURIComponent(incomingActivityId)) : pageUrl.value)
 const materialsScene = computed(() => ['personal', 'domestic', 'crossborder'].includes(context.value.scene))
@@ -49,6 +51,11 @@ const selectedTemplateItem = computed(() => selectedTemplate.value?.items.find(i
 const effectiveRequirementCode = computed(() => selectedTemplateItem.value?.requirementCode || requirementCode.value)
 const selectedActivity = computed(() => linkedActivity.value ?? activityOptions.value.find(item => String(item.id) === activityId.value))
 const activityHint = computed(() => selectedActivity.value ? activityCheckHints[selectedActivity.value.kind] : undefined)
+const applicableReceipt = computed(() => {
+  const activity = linkedActivity.value
+  return receiptIntent && activity?.kind === 'ai' && activity.id === receiptIntent.activityId &&
+    activity.assetId === receiptIntent.assetId && effectiveRequirementCode.value === 'X01' ? receiptIntent : null
+})
 
 function errorText(error: unknown) {
   if (active.signal.aborted) return ''
@@ -161,6 +168,7 @@ async function createCheck() {
   if (!linkedActivity.value && !assets.value.some(item => String(item.id) === assetId.value)) { formError.value = '请核对本工作区已读取的关联资产。'; return }
   saving.value = true
   formError.value = ''
+  const receipt = applicableReceipt.value
   try {
     const check = await request<Check>(apiUrl + '/checks', {
       method: 'POST',
@@ -173,7 +181,11 @@ async function createCheck() {
         feishuTargetDigest: effectiveRequirementCode.value === 'G03' ? feishuTargetDigest.value.trim() || undefined : undefined,
       }),
     })
-    if (!active.signal.aborted) window.location.hash = href('checks/' + check.id, { assetId: String(linkedActivity.value?.assetId ?? assetId.value), activityId: selectedActivity.value ? String(selectedActivity.value.id) : '' })
+    if (!active.signal.aborted) {
+      const carryReceipt = receipt && check.activity?.id === receipt.activityId && check.assetId === receipt.assetId && check.requirement.code === 'X01'
+      const path = 'checks/' + check.id + (carryReceipt ? '?' + runtimeCheckIntentQuery(receipt) : '')
+      window.location.hash = href(path, { assetId: String(linkedActivity.value?.assetId ?? assetId.value), activityId: selectedActivity.value ? String(selectedActivity.value.id) : '' })
+    }
   } catch (error) {
     formError.value = errorText(error)
   } finally {
@@ -201,9 +213,9 @@ function scrollField(id: string) { document.getElementById(id)?.scrollIntoView({
 </script>
 
 <template>
-  <a class="back-link" :href="cancelUrl"><Icon name="back" />{{ activityContext ? '返回处理活动' : '返回监管检查' }}</a>
+  <a class="back-link" :href="cancelUrl"><Icon name="back" />{{ activityContext ? '返回处理活动' : '返回安全检查' }}</a>
   <header class="page-header">
-    <div><h1>新建监管检查</h1><p>选定监管要求和资产，如涉及特定处理活动，可将审批、证据与整改记录关联到该活动。</p></div>
+    <div><h1>新建安全检查</h1><p>选定监管要求和资产，如涉及特定处理活动，可将审批、证据与整改记录关联到该活动。</p></div>
   </header>
   <ScenarioDataPanel v-if="materialsScene && (assetId || linkedActivity)" :workspace="workspace" :asset-id="String(linkedActivity?.assetId || assetId)" :activity-id="String(linkedActivity?.id || selectedActivity?.id || '')" compact @session-expired="emit('sessionExpired')" />
   <p v-if="!canManageChecks(workspace.role)" class="message message-warning" role="alert">当前账号无权创建检查。</p>
@@ -220,6 +232,7 @@ function scrollField(id: string) { document.getElementById(id)?.scrollIntoView({
   <p v-else-if="!requirements.length" class="message message-warning" role="status">当前暂无可关联的监管要求。</p>
   <div v-else class="check-create-workbench"><nav class="panel check-create-outline" aria-label="检查配置步骤"><h2>配置步骤</h2><button type="button" @click="scrollField('check-asset')">1. 关联范围</button><button type="button" @click="scrollField('check-requirement')">2. 采用要求</button><button type="button" @click="scrollField('check-owner')">3. 责任与备注</button></nav><form class="panel form-panel" @submit.prevent="createCheck">
     <p v-if="formError" class="message message-error page-feedback" role="alert">{{ formError }}</p>
+    <p v-if="applicableReceipt" class="message">待核对回执 #{{ applicableReceipt.receiptId }}。创建检查后可核对并引用此回执。</p>
     <div v-if="linkedActivity" class="field">
       <strong>{{ linkedActivity.name }}</strong>
       <p class="field-hint">{{ activityKindLabels[linkedActivity.kind] }} · 关联资产 {{ linkedActivity.assetName }} · {{ linkedActivity.assetSystem }}</p>
@@ -307,7 +320,7 @@ function scrollField(id: string) { document.getElementById(id)?.scrollIntoView({
   </form><aside class="section-stack check-create-summary"><section class="panel"><div class="panel-heading"><h2>采用范围</h2></div><dl><div><dt>工作区</dt><dd>{{workspace.name}}</dd></div><div><dt>关联资产</dt><dd>{{linkedActivity?.assetName || assets.find(item=>String(item.id)===assetId)?.name || '待选择'}}</dd></div><div><dt>处理活动</dt><dd>{{selectedActivity?.name || '未关联'}}</dd></div><div><dt>监管要求</dt><dd>{{effectiveRequirementCode || '待选择'}}</dd></div><div><dt>采用模板</dt><dd>{{selectedTemplate ? selectedTemplate.title + ' · v' + selectedTemplate.version : '手动选择要求'}}</dd></div></dl></section><section class="panel"><div class="panel-heading"><h2>核验提示</h2></div><p>适用条件、证据和验收标准分别留存。创建检查仅登记采用范围，不表示已取得证据或通过独立复核。</p></section></aside></div>
 </template>
 <style scoped>
-.check-create-workbench{display:grid;grid-template-columns:180px minmax(0,1fr) 280px;gap:16px;align-items:start}.check-create-outline{padding:19px;display:grid;gap:22px;font-size:12px}.check-create-outline h2{font-size:16px}.check-create-workbench .form-panel{width:auto;max-width:none;margin:0;padding:22px}.check-create-summary{display:grid;gap:16px}.check-create-summary dl{margin:0;padding:5px 18px;font-size:12px}.check-create-summary dl>div{display:grid;grid-template-columns:70px minmax(0,1fr);gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.check-create-summary dt{color:var(--secondary)}.check-create-summary dd{margin:0;overflow-wrap:anywhere}.check-create-summary p{padding:18px;font-size:12px;color:var(--secondary)}.check-create-workbench .form-actions{border-top:1px solid var(--line);padding-top:16px;justify-content:flex-end}@media(max-width:1320px){.check-create-workbench{grid-template-columns:150px minmax(0,1fr) 240px}.check-create-workbench .form-panel{padding:18px}}
+.check-create-workbench{display:grid;grid-template-columns:180px minmax(0,1fr) 280px;gap:16px;align-items:start}.check-create-outline{padding:19px;display:grid;gap:22px;font-size:12px}.check-create-outline h2{font-size:var(--type-card-title)}.check-create-workbench .form-panel{width:auto;max-width:none;margin:0;padding:22px}.check-create-summary{display:grid;gap:16px}.check-create-summary dl{margin:0;padding:5px 18px;font-size:12px}.check-create-summary dl>div{display:grid;grid-template-columns:70px minmax(0,1fr);gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.check-create-summary dt{color:var(--secondary)}.check-create-summary dd{margin:0;overflow-wrap:anywhere}.check-create-summary p{padding:18px;font-size:12px;color:var(--secondary)}.check-create-workbench .form-actions{border-top:1px solid var(--line);padding-top:16px;justify-content:flex-end}@media(max-width:1320px){.check-create-workbench{grid-template-columns:150px minmax(0,1fr) 240px}.check-create-workbench .form-panel{padding:18px}}
 </style>
 
 <style scoped>nav button { display:block; width:100%; text-align:left; border:0; background:transparent; color:var(--muted); padding:10px 8px; cursor:pointer; font:inherit; border-radius:6px }nav button:hover { color:var(--blue); background:var(--surface-muted) }</style>

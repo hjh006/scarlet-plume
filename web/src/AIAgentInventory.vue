@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ApiError, describeError, formatDate, request, workspacePath, type Workspace } from './api'
-import { useScenarioContext } from './scenario-context'
+import { useScenarioContext, withAIWorkflow } from './scenario-context'
 
 interface AgentAsset {
   id: string
@@ -210,20 +210,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="ai-security-workspace">
+  <div class="section-stack">
     <header class="page-header">
       <div><h1>Agent 资产与授权</h1><p>按已发布应用检查主体、知识资料、模型、工具及有来源的任务记录。</p></div>
       <button class="button button-secondary" type="button" :disabled="loading" @click="load">刷新盘点</button>
     </header>
     <nav class="agents-actions" aria-label="相关入口">
-      <a class="button button-secondary" :href="href('ai-security')">返回运行时安全</a>
-      <a class="button button-secondary" :href="href('ai-gateway?tab=tasks')">网关任务与委托</a>
+      <a class="button button-secondary" :href="href(withAIWorkflow('ai-security/inventory', 'security'))">AI 应用资产</a>
+      <a class="button button-secondary" :href="href(withAIWorkflow('ai-gateway?tab=tasks', 'security'))">网关任务与委托</a>
     </nav>
     <p v-if="error" class="message message-error" role="alert">{{ error }}</p>
     <p v-if="loading" class="message" role="status">正在核对盘点范围…</p>
     <template v-if="inventory">
       <section class="panel">
-        <div class="ai-security-heading"><h2>应用与主体</h2><p>核对时间 {{ formatDate(inventory.checkedAt) }}</p></div>
+        <div class="panel-heading"><h2>应用与主体</h2><p>核对时间 {{ formatDate(inventory.checkedAt) }}</p></div>
         <div class="ai-security-body">
           <div v-if="inventory.applications.length" class="agents-fields">
             <label class="field">已发布应用
@@ -268,7 +268,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section class="panel">
-        <div class="ai-security-heading"><h2>Kubernetes 采集来源</h2></div>
+        <div class="panel-heading"><h2>Kubernetes 采集来源</h2></div>
         <div class="ai-security-body">
           <p class="table-secondary">每个来源绑定一个命名空间。采集器只登记显式标记的 Deployment。</p>
           <form v-if="inventory.canImport" class="agents-import" @submit.prevent="manageSource()">
@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-if="detail" class="panel">
-        <div class="ai-security-heading"><h2>应用近期任务</h2><p v-if="detail.tasksTruncated">显示最近 {{ detail.tasks.length }} 个任务</p></div>
+        <div class="panel-heading"><h2>应用近期任务</h2><p v-if="detail.tasksTruncated">显示最近 {{ detail.tasks.length }} 个任务</p></div>
         <div class="ai-security-body">
           <div v-if="detail.tasks.length" class="table-scroll" role="region" aria-label="任务归因与执行证据" tabindex="0">
             <table class="data-table">
@@ -325,7 +325,7 @@ onBeforeUnmount(() => {
       </section>
 
       <section class="panel">
-        <div class="ai-security-heading"><h2>外部 Agent 观察</h2></div>
+        <div class="panel-heading"><h2>外部 Agent 观察</h2></div>
         <div class="ai-security-body">
           <form v-if="inventory.canImport" class="agents-import" @submit.prevent="importManifest">
             <label class="field">导入 JSON 清单<input ref="fileInput" type="file" accept=".json,application/json" required></label>

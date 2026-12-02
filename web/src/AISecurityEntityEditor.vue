@@ -53,7 +53,7 @@ function listValue(value:unknown) { return Array.isArray(value) ? value.map(Stri
 <template>
   <div>
     <div class="ai-security-heading"><div><h2>{{ section.label }}</h2><p>{{ section.description }}</p></div><button v-if="!disabled && !singleton" class="button button-secondary" type="button" @click="add">新增{{ section.label }}</button></div>
-    <div v-if="records.length && !singleton" class="ai-security-records" :aria-label="section.label+'记录'"><button v-for="(item,index) in records" :key="index" type="button" :aria-pressed="selected===index" @click="choose(index)">{{ aiRecordLabel(item,index) }}</button></div>
+    <div v-if="records.length && !singleton" class="ai-security-records" role="group" :aria-label="section.label+'记录'"><button v-for="(item,index) in records" :key="index" type="button" :aria-pressed="selected===index" @click="choose(index)">{{ aiRecordLabel(item,index) }}</button></div>
     <div v-if="record" class="ai-security-body">
       <p v-if="error" :id="'ai-editor-error-'+section.key" class="message message-error" role="alert">{{ error }}</p>
       <fieldset class="ai-security-fields" :disabled="disabled">

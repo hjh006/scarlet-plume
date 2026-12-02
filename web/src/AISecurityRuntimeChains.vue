@@ -2,41 +2,16 @@
 import { aiString } from './ai-security'
 import { type AIRecord } from './ai-security-editor'
 import { formatDate } from './api'
+import { runtimeChainLabels, runtimeCompatibilityLabels, runtimeIssueLabels, runtimeStageLabels, runtimeStringList } from './ai-security-runtime'
 
 defineProps<{ requests: AIRecord[]; limit: number; historical?:boolean }>()
-
-const statuses: Record<string, string> = {
-  reported_succeeded: '来源已报告执行完成',
-  reported_failed: '来源报告执行失败',
-  reported_unknown: '上游执行结果未知',
-  reported_blocked_output: '上游返回后输出被阻止',
-  reported_not_attempted: '准备后未执行',
-  policy_deny: '在策略决策阶段拒绝',
-  policy_approval_required: '等待独立批准，未进入执行',
-  policy_unknown: '策略决策未知，未进入执行',
-  incomplete: '阶段不完整，结果待核对',
-  inconsistent: '回执相互矛盾，需调查',
-  attempts_ambiguous: '旧回执无法区分多次尝试，需核对',
-}
-const compatibility: Record<string, string> = {
-  supported_profile: '来源声明匹配当前支持版本',
-  unsupported: '来源声明的版本尚不受支持',
-  unversioned: '缺少执行器或检测版本',
-}
-const stages: Record<string, string> = { decision: '策略决策', prepared: '执行前准备', completed: '执行后回执' }
-const issues: Record<string, string> = {
-  identity_or_kind_conflict: '同一请求的身份或动作类型不一致',
-  runtime_profile_conflict: '请求阶段采用的执行器或检测版本不一致',
-  phase_result_conflict: '同一阶段存在矛盾的决策或执行结果',
-  invalid_phase_claim: '阶段与执行结果不一致',
-  execution_after_denial: '拒绝决策之后出现准备或执行报告',
-  source_timestamps_out_of_order: '来源报告的阶段时点顺序异常',
-}
-function list(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-}
+const emit=defineEmits<{investigate:[receiptId:number,event:MouseEvent]}>()
 function receiptIds(value: unknown): number[] {
   return Array.isArray(value) ? value.filter((item): item is number => Number.isSafeInteger(item) && item>0) : []
+}
+function investigate(value:unknown,event:MouseEvent) {
+  const id=receiptIds(value)[0]
+  if(id)emit('investigate',id,event)
 }
 </script>
 
@@ -44,7 +19,7 @@ function receiptIds(value: unknown): number[] {
   <div class="ai-security-heading">
     <div>
       <h2>按请求核对执行链</h2>
-      <p>关联同一来源、请求引用、请求摘要和目录摘要。仅使用{{ historical?'当前历史页':'当前查询页' }}最多 {{ limit }} 条回执，阶段缺失保留为待核对；跨页回执需分别核对。</p>
+      <p>以下摘要使用{{ historical?'当前历史页':'当前查询页' }}最多 {{ limit }} 条回执。打开请求核对可以查询跨页接收的同一尝试。</p>
     </div>
   </div>
   <div v-if="requests.length" class="table-scroll" role="region" aria-label="AI 请求执行链" tabindex="0">
@@ -57,15 +32,16 @@ function receiptIds(value: unknown): number[] {
             <span class="table-secondary">来源 #{{ aiString(item,'sourceId') }} · {{ aiString(item,'applicationId') }}</span>
             <span class="table-secondary">主体 {{ aiString(item,'principalId') }}</span>
             <span class="table-secondary mono">{{ item.attemptId?'尝试 '+aiString(item,'attemptId'):'旧回执未提供尝试引用' }}</span>
+            <button v-if="receiptIds(item.eventIds).length" class="button button-secondary" type="button" @click="investigate(item.eventIds,$event)">核对完整请求链</button>
           </th>
           <td>
-            <strong>{{ statuses[aiString(item,'status')] || aiString(item,'status') }}</strong>
+            <strong>{{ runtimeChainLabels[aiString(item,'status')] || aiString(item,'status') }}</strong>
             <span v-if="aiString(item,'status').startsWith('policy_')" class="table-secondary">决策阶段结束，无须出现准备和执行回执。</span>
-            <span v-else-if="list(item.missingStages).length" class="table-secondary">未收到：{{ list(item.missingStages).map(stage=>stages[stage] || stage).join('、') }}</span>
-            <ul v-if="list(item.issues).length" class="ai-runtime-issues"><li v-for="issue in list(item.issues)" :key="issue">{{ issues[issue] || issue }}</li></ul>
+            <span v-else-if="runtimeStringList(item.missingStages).length" class="table-secondary">本页未收到：{{ runtimeStringList(item.missingStages).map(stage=>runtimeStageLabels[stage] || stage).join('、') }}</span>
+            <ul v-if="runtimeStringList(item.issues).length" class="ai-runtime-issues"><li v-for="issue in runtimeStringList(item.issues)" :key="issue">{{ runtimeIssueLabels[issue] || issue }}</li></ul>
           </td>
           <td>
-            {{ compatibility[aiString(item,'runtimeCompatibility')] || '版本待核对' }}
+            {{ runtimeCompatibilityLabels[aiString(item,'runtimeCompatibility')] || '版本待核对' }}
             <span class="table-secondary mono">{{ aiString(item,'runtimeProtocolVersion') || '执行器版本未提供' }}</span>
             <span class="table-secondary mono">{{ aiString(item,'inspectionVersion') || '检测版本未提供' }}</span>
             <span v-if="item.mcpProtocolVersion" class="table-secondary mono">MCP {{ aiString(item,'mcpProtocolVersion') }}</span>

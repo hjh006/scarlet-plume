@@ -1,3 +1,5 @@
+.governance-activity-scope { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 20px; padding: 16px 20px; }
+.governance-activity-scope h2 { margin: 4px 0; overflow-wrap: anywhere; }
 .governance-kind-nav { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 8px; }
 .governance-kind-nav button { min-width: 0; min-height: 82px; padding: 14px; text-align: left; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); cursor: pointer; }
 .governance-kind-nav button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
@@ -9,6 +11,9 @@
 .governance-records .is-selected { background: var(--accent-soft); }
 .governance-detail-layout { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 18px; align-items: start; }
 .governance-detail-layout > * { min-width: 0; }
+.governance-detail-layout h2 { scroll-margin-block: 16px; }
+.governance-record-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.governance-action-feedback { margin-top: 12px; }
 .governance-operations .governance-fact-wide { grid-column: 1/-1; }
 .governance-operations .ai-security-facts dd { white-space: pre-wrap; }
 .governance-check-links { margin-top: 16px; }
@@ -39,10 +44,13 @@
 .governance-lookup { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-block: 18px; }
 .governance-lookup .field { max-width: 250px; }
 .governance-lookup a { display: inline-flex; min-height: 44px; align-items: center; }
-.governance-evidence-picker { display: grid; gap: 8px; margin-top: 12px; }
+.governance-evidence-picker { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; margin-top: 12px; }
 .governance-evidence-picker label { display: flex; align-items: start; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
-.governance-evidence-picker label > span { min-width: 0; display: grid; gap: 6px; font-size: 14px; }
+.governance-evidence-picker label > span { min-width: 0; display: grid; gap: 6px; font-size: 14px; overflow-wrap: anywhere; }
 .governance-evidence-picker small { color: var(--secondary); }
 .governance-receipt-row { display: grid; grid-template-columns: minmax(130px,.7fr) minmax(0,1.3fr) minmax(130px,1fr) auto; gap: 12px; align-items: end; padding: 16px 0; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 @media(max-width:1250px) { .governance-kind-nav { grid-template-columns: repeat(3,minmax(0,1fr)); } .governance-detail-layout { grid-template-columns: minmax(0,1fr); } .governance-deadlines .ai-security-body { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; } .governance-deadline + .governance-deadline { border-top: 0; margin-top: 0; padding-top: 0; } .governance-receipt-row { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media(max-width:700px) { .governance-kind-nav { grid-template-columns: repeat(2,minmax(0,1fr)); } .governance-kind-nav button { padding: 12px; } .governance-regulations,.governance-regulation-picker { grid-template-columns: minmax(0,1fr); } .governance-history li { grid-template-columns: minmax(0,1fr); } .governance-history details { grid-column: 1; } .governance-receipt-row { grid-template-columns: minmax(0,1fr); } .governance-deadlines .ai-security-body { grid-template-columns: minmax(0,1fr); } .governance-operations .ai-security-facts > div { grid-template-columns: minmax(0,1fr); gap: 5px; } }
+@media (max-width: 700px) {
+  .desktop-design .governance-operations .button { min-height: 44px; }
+}

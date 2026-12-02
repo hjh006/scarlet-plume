@@ -401,8 +401,8 @@ onBeforeUnmount(() => {
     <div v-if="technical && data?.classification" class="scenario-technical-classification"><strong>{{ data.classification.item.asset.name }}</strong><span>资产 #{{ data.assetId }} · 分类 v{{ data.classification.item.revision }}</span><span>{{ assetCategoryLabels[data.classification.item.asset.category || ''] || '数据属性待判定' }} · {{ assetBusinessLevelLabels[data.classification.item.asset.businessLevel || ''] || '内部级别待判定' }}</span><span class="badge" :class="data.classification.usable ? 'status-verified' : 'status-needs_work'">{{ data.classification.usable ? '当前分类依据可引用' : '分类依据需核实' }}</span></div>
     </component>
     <slot v-if="technical" name="checks" :scope="{ assetId: selectedAssetId, activityId: selectedActivityId, ready: !!data && !loading && !error }" :data="data" :asset="selectedAsset" :activity="selectedActivity" />
-    <p v-if="loading" class="scenario-data-message" role="status">正在读取来源状态与所选范围的事实…</p>
-    <div v-else-if="error" class="scenario-data-message"><p role="alert">{{ error }}</p><button type="button" class="button button-secondary" @click="loadData">重新读取</button></div>
+    <p v-if="loading" class="message scenario-data-message" role="status">正在读取来源状态与所选范围的事实…</p>
+    <div v-else-if="error" class="message message-error scenario-data-message"><p role="alert">{{ error }}</p><button type="button" class="button button-secondary" @click="loadData">重新读取</button></div>
     <template v-else-if="data">
       <component v-if="supportedScenario" :is="technical ? 'details' : 'div'" class="scenario-auxiliary-evidence"><summary v-if="technical">辅助证据与报告准备</summary><section class="scenario-materials-data" aria-labelledby="scenario-prepared-title">
         <div v-if="data.classification" class="scenario-classification-scope"><div><strong>{{ data.classification.item.asset.name }}</strong><span>资产 #{{ data.assetId }} · 分类 v{{ data.classification.item.revision }}</span></div><span class="badge" :class="data.classification.usable ? 'status-verified' : 'status-needs_work'">{{ data.classification.usable ? '分类依据可带入' : '分类依据需核对' }}</span><p>{{ assetCategoryLabels[data.classification.item.asset.category || ''] || '数据属性待判定' }} · {{ assetBusinessLevelLabels[data.classification.item.asset.businessLevel || ''] || '内部级别待判定' }} · {{ assetStatutoryCategoryLabels[data.classification.item.asset.statutoryCategory || 'unknown'] }}<span> · {{ data.classification.manuallyConfirmed ? '已人工确认' : data.classification.trust === 'legacy_declared' ? '历史登记值' : '候选 / 待确认' }}</span></p><p v-if="data.classification.publication">采用发布 #{{ data.classification.publication.id }} · {{ data.classification.publication.title }} · {{ data.classification.publication.current ? '当前版本相符' : '发布后有变化' }}</p><ul v-if="data.classification.warnings.length"><li v-for="warning in data.classification.warnings" :key="warning">{{ warning }}</li></ul></div>
@@ -445,7 +445,7 @@ onBeforeUnmount(() => {
 .scenario-data > .panel-heading { flex-wrap: wrap; align-items: start; }
 .scenario-data > .panel-heading .button { flex: none; }
 .scenario-data-scope { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; padding: 20px 22px; border-bottom: 1px solid var(--line); }
-.scenario-data-scope .field { min-width: 0; margin: 0; font-size: 12px; font-weight: 600; }
+.scenario-data-scope .field { min-width: 0; margin: 0; font-size: var(--type-meta); font-weight: 600; }
 .scenario-data-scope select { width: 100%; max-width: 100%; }
 .scenario-scope-feedback, .scenario-scope-caption { grid-column: 1 / -1; min-width: 0; margin: 0; font-size: 12px; color: var(--secondary); line-height: 1.8; }
 .scenario-scope-feedback { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
@@ -453,11 +453,11 @@ onBeforeUnmount(() => {
 .scenario-scope-feedback p { margin: 0; }
 .scenario-scope-caption { color: var(--ink); overflow-wrap: anywhere; }
 .scenario-scope-caption span { display: block; margin-top: 4px; color: var(--secondary); }
-.scenario-data-message { margin: 0; padding: 20px 22px; font-size: 13px; line-height: 1.8; }
+.scenario-data-message { margin: 12px clamp(12px,2vw,20px); }
 .scenario-data-message .button { margin-top: 12px; }
 .scenario-source-section, .scenario-facts-section, .scenario-data-gaps, .scenario-application-sources { padding: 20px 22px; border-top: 1px solid var(--line); min-width: 0; }
 .scenario-data-scope + .scenario-source-section { border-top: 0; }
-.scenario-source-section h3, .scenario-facts-section h3, .scenario-data-gaps h3, .scenario-application-sources h3 { margin: 0 0 10px; font-size: 15px; }
+.scenario-source-section h3, .scenario-facts-section h3, .scenario-data-gaps h3, .scenario-application-sources h3 { margin: 0 0 10px; font-size: var(--type-card-title); }
 .scenario-source-section > p, .scenario-application-heading p { margin: 0 0 14px; color: var(--secondary); font-size: 12px; line-height: 1.9; }
 .scenario-source-connections { max-height: 280px; overflow: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; padding: 0; margin: 0 0 14px; list-style: none; }
 .scenario-source-connections li { display: grid; align-content: start; gap: 7px; min-width: 0; padding: 10px 0; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
@@ -496,9 +496,9 @@ onBeforeUnmount(() => {
 .scenario-collector-setup p, .scenario-source-registration > p, .scenario-source-readonly { margin: 10px 0 0; color: var(--secondary); font-size: 12px; line-height: 1.9; }
 .scenario-source-registration { display: grid; justify-items: start; gap: 14px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); }
 .scenario-source-registration > p { margin: 0; }
-.scenario-source-registration .field { width: min(100%, 520px); min-width: 0; margin: 0; font-size: 12px; }
+.scenario-source-registration .field { width: min(100%, 520px); min-width: 0; margin: 0; font-size: var(--type-meta); }
 .scenario-source-registration input { width: 100%; }
-.scenario-token-dialog { width: min(560px, calc(100vw - 32px)); }
+.scenario-token-dialog { --dialog-width: 560px; }
 .scenario-token-dialog .field { display: grid; gap: 8px; margin: 0; font-size: 14px; font-weight: 600; }
 .scenario-token-dialog .field input { margin-top: 0; }
 .scenario-token-dialog .message { margin: 16px 0 0; }
@@ -508,7 +508,7 @@ onBeforeUnmount(() => {
 </style>
 
 <style scoped>
-.scenario-materials-data{padding:20px;border-bottom:1px solid var(--line);min-width:0}.scenario-classification-scope{padding:14px 16px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:8px;font-size:12px;margin-bottom:18px;line-height:1.8}.scenario-classification-scope>div{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.scenario-classification-scope>div>span{color:var(--secondary)}.scenario-classification-scope>p{margin-top:8px}.scenario-classification-scope ul{padding-left:18px;color:var(--warning);margin-top:8px}.scenario-material-summary{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.scenario-material-summary h3{font-size:15px}.scenario-material-summary p{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--secondary)}.scenario-material-summary strong{color:var(--ink);margin-left:5px}.scenario-materials-table{min-width:660px;table-layout:fixed;font-size:12px}.scenario-materials-table th:first-child{width:23%}.scenario-materials-table th:nth-child(2){width:27%}.scenario-materials-table th:nth-child(3){width:36%}.scenario-materials-table th:last-child{width:14%}.scenario-materials-table :is(th,td){overflow-wrap:anywhere;vertical-align:top}.scenario-materials-table .badge{display:table;margin-top:7px}.scenario-materials-table details{margin-top:8px;font-size:12px}.scenario-materials-table summary{cursor:pointer;color:var(--accent)}.scenario-materials-table ul{margin:8px 0;padding-left:14px;line-height:1.8}.scenario-materials-table td p{font-size:12px;line-height:1.8}
+.scenario-materials-data{padding:20px;border-bottom:1px solid var(--line);min-width:0}.scenario-classification-scope{padding:14px 16px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:8px;font-size:12px;margin-bottom:18px;line-height:1.8}.scenario-classification-scope>div{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.scenario-classification-scope>div>span{color:var(--secondary)}.scenario-classification-scope>p{margin-top:8px}.scenario-classification-scope ul{padding-left:18px;color:var(--warning);margin-top:8px}.scenario-material-summary{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px}.scenario-material-summary h3{font-size:var(--type-card-title)}.scenario-material-summary p{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--secondary)}.scenario-material-summary strong{color:var(--ink);margin-left:5px}.scenario-materials-table{min-width:660px;table-layout:fixed;font-size:12px}.scenario-materials-table th:first-child{width:23%}.scenario-materials-table th:nth-child(2){width:27%}.scenario-materials-table th:nth-child(3){width:36%}.scenario-materials-table th:last-child{width:14%}.scenario-materials-table :is(th,td){overflow-wrap:anywhere;vertical-align:top}.scenario-materials-table .badge{display:flex;margin-top:7px}.scenario-materials-table details{margin-top:8px;font-size:12px}.scenario-materials-table summary{cursor:pointer;color:var(--accent)}.scenario-materials-table ul{margin:8px 0;padding-left:14px;line-height:1.8}.scenario-materials-table td p{font-size:12px;line-height:1.8}
 </style>
 
 <style scoped>.scenario-technical-details{border-top:1px solid var(--line)}.scenario-technical-details>summary{padding:16px 22px;font-size:13px;color:var(--accent);cursor:pointer;font-weight:600}.scenario-technical-details .scenario-source-section,.scenario-technical-details .scenario-facts-section,.scenario-technical-details .scenario-application-sources{border-top:0;padding-top:0}</style>

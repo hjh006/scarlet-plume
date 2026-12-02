@@ -7,12 +7,13 @@ import Icon from './Icon.vue'
 import ScenarioDataPanel from './ScenarioDataPanel.vue'
 import { useScenarioContext } from './scenario-context'
 
-const props = defineProps<{ workspace: Workspace }>()
+const props = defineProps<{ workspace: Workspace; initialKind?: string }>()
 const emit = defineEmits<{ sessionExpired: [] }>()
 const apiUrl = workspacePath(props.workspace.slug)
 const home = `#/${encodeURIComponent(props.workspace.slug)}`
 const { context, href, setScope } = useScenarioContext(props.workspace.slug)
-const pageUrl = computed(() => href('activities'))
+const requestedKind = props.initialKind && Object.hasOwn(activityKindLabels, props.initialKind) ? props.initialKind as ActivityKind : undefined
+const pageUrl = computed(() => href(requestedKind ? `activities?kind=${requestedKind}` : 'activities'))
 const materialsScene = computed(() => ['personal', 'domestic', 'crossborder'].includes(context.value.scene))
 const assets = ref<Asset[]>([])
 const cursor = ref<number | null>(null)
@@ -25,7 +26,7 @@ let loadSequence = 0
 const draft = reactive({
   assetId: context.value.assetId,
   name: '',
-  kind: (context.value.scene === 'crossborder' ? 'cross_border' : 'internal') as ActivityKind,
+  kind: requestedKind ?? (context.value.scene === 'ai' ? 'ai' : context.value.scene === 'crossborder' ? 'cross_border' : 'internal'),
   purpose: '',
   recipient: '',
   region: '',
@@ -108,7 +109,7 @@ onBeforeUnmount(() => active.abort())
 <template>
   <a class="back-link" :href="pageUrl"><Icon name="back" />返回处理活动</a>
   <header class="page-header">
-    <div><p class="eyebrow">数据治理 / 处理活动</p><h1>新建处理活动</h1><p>说明关联资产、处理目的和数据流向。审批、取证与整改在关联检查中记录。</p></div>
+    <div><p class="eyebrow">AI 数据安全</p><h1>新建处理活动</h1><p>说明关联资产、处理目的和数据流向。审批、取证与整改在关联检查中记录。</p></div>
   </header>
   <ScenarioDataPanel v-if="materialsScene && draft.assetId" :workspace="workspace" :asset-id="draft.assetId" activity-id="" compact @session-expired="emit('sessionExpired')" />
   <p v-if="!canManageChecks(workspace.role)" class="message message-warning" role="alert">当前账号无权登记活动。</p>
@@ -122,7 +123,7 @@ onBeforeUnmount(() => active.abort())
     <p>每项处理活动关联本工作区的一项资产。</p>
     <a class="button button-primary" :href="href('assets')">前往数据资产</a>
   </section>
-  <div v-else class="form-workbench activity-create-layout"><aside class="panel activity-form-outline"><div class="panel-heading"><h2>配置步骤</h2></div><ol class="workflow-spine"><li><button type="button" @click="focusField('activity-name')">关联范围</button></li><li><button type="button" @click="focusField('activity-purpose')">处理目的</button></li><li><button type="button" @click="focusField('activity-recipient')">接收与区域</button></li><li><button type="button" @click="focusField('activity-retention')">保留与保障</button></li></ol></aside><form class="panel form-main activity-create-form" @submit.prevent="createActivity"><div class="panel-heading"><h2>新建处理活动</h2></div><div class="activity-create-fields">
+  <div v-else class="form-workbench activity-create-layout"><aside class="panel activity-form-outline"><div class="panel-heading"><h2>配置步骤</h2></div><ol class="workflow-spine"><li><button type="button" @click="focusField('activity-name')">关联范围</button></li><li><button type="button" @click="focusField('activity-purpose')">处理目的</button></li><li><button type="button" @click="focusField('activity-recipient')">接收与区域</button></li><li><button type="button" @click="focusField('activity-retention')">保留与保障</button></li></ol></aside><form class="panel form-main activity-create-form" @submit.prevent="createActivity"><div class="panel-heading"><h2>处理范围与用途</h2></div><div class="activity-create-fields">
     <p v-if="formError" class="message message-error page-feedback" role="alert">{{ formError }}</p>
     <div class="field">
       <label for="activity-name">活动名称</label>
@@ -184,4 +185,16 @@ onBeforeUnmount(() => active.abort())
 .activity-create-layout>*{min-width:0}.activity-create-layout{display:grid;grid-template-columns:190px minmax(0,1fr) 290px;gap:16px;align-items:start}.activity-form-outline ol{margin:0;padding:20px 20px 22px 36px;display:grid;gap:22px;font-size:12px}.activity-form-outline button{min-height:32px;border:0;padding:4px 0;background:none;color:var(--secondary);font:inherit;text-align:left;cursor:pointer}.activity-create-fields{scroll-margin-top:90px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;padding:20px}.activity-create-fields>.field{margin:0;min-width:0}.activity-create-fields>.field:has(textarea){grid-column:1/-1}.activity-create-fields textarea{min-height:100px}.activity-create-form>.form-actions{position:sticky;bottom:0;display:flex;justify-content:flex-end;margin:0;padding:16px 20px;border-top:1px solid var(--line);background:var(--surface-subtle);z-index:1}.activity-create-context{margin:0;padding:12px 18px;display:grid;font-size:12px}.activity-create-context>div{display:grid;grid-template-columns:75px minmax(0,1fr);gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}.activity-create-context>div:last-child{border:0}.activity-create-context dt{color:var(--secondary)}.activity-create-context dd{margin:0;overflow-wrap:anywhere}.activity-create-note{padding:18px;font-size:12px;color:var(--secondary);line-height:1.8}.activity-create-form .message{margin:16px 20px 0}.activity-create-fields .more-assets{margin-top:10px}
 @media(max-width:1400px){.activity-create-layout{grid-template-columns:160px minmax(0,1fr) 250px}}
 .activity-form-outline .workflow-spine>li+li::before{left:-15px;top:-17px;width:1px;height:20px}
+
+.activity-form-outline button:hover, .activity-form-outline button:focus-visible { color: var(--accent); }
+@media (max-width: 1000px) {
+  .activity-create-layout { grid-template-columns: minmax(0, 1fr); }
+  .activity-form-outline ol { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px; list-style: none; }
+  .activity-form-outline .workflow-spine > li + li::before { display: none; }
+  .activity-form-outline button { width: 100%; min-height: 44px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; text-align: center; }
+}
+@media (max-width: 540px) {
+  .activity-create-fields { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
+  .activity-form-outline ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 </style>
