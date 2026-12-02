@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -30,16 +31,25 @@ type targetBinding struct {
 	AuthorizationEnv string `json:"authorizationEnv,omitempty"`
 }
 
-func decodePrivate(path string, max int64, value any) error {
+func openPrivate(path string, max int64) (*os.File, error) {
 	f, e := os.Open(path)
 	if e != nil {
-		return errors.New("required configuration file unavailable")
+		return nil, errors.New("required configuration file unavailable")
 	}
-	defer f.Close()
 	info, e := f.Stat()
 	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > max {
-		return errors.New("configuration must be a private bounded regular file")
+		_ = f.Close()
+		return nil, errors.New("configuration must be a private bounded regular file")
 	}
+	return f, nil
+}
+
+func decodePrivate(path string, max int64, value any) error {
+	f, e := openPrivate(path, max)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
 	dec := json.NewDecoder(io.LimitReader(f, max+1))
 	dec.DisallowUnknownFields()
 	if dec.Decode(value) != nil {
@@ -51,11 +61,41 @@ func decodePrivate(path string, max int64, value any) error {
 	}
 	return nil
 }
+
+func documentSource(snapshot, endpoint, tokenFile, workspace string, local bool) (aisecurity.DocumentSource, error) {
+	if endpoint == "" {
+		if tokenFile != "" || workspace != "" {
+			return nil, errors.New("document source URL required with its token file or workspace")
+		}
+		return nil, nil
+	}
+	if snapshot != "" {
+		return nil, errors.New("choose either a local document snapshot or a fixed HTTP document source")
+	}
+	if tokenFile == "" || workspace == "" {
+		return nil, errors.New("document source requires its private token file and fixed workspace")
+	}
+	const maxTokenFile = 4096
+	f, err := openPrivate(tokenFile, maxTokenFile)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
+	if err != nil || len(raw) > maxTokenFile {
+		return nil, errors.New("could not read bounded document source token file")
+	}
+	return aisecurity.NewHTTPDocumentSourceForWorkspace(endpoint, strings.TrimSpace(string(raw)), workspace, local)
+}
+
 func run() error {
 	listen := flag.String("listen", "127.0.0.1:8900", "explicit listen address")
 	config := flag.String("config", "", "trusted catalog JSON, reloaded for each authorization check")
 	bindings := flag.String("bindings", "", "private credential-hash and static endpoint bindings JSON")
-	documents := flag.String("documents", "", "private local document-store JSON (optional when RAG is unused)")
+	documents := flag.String("documents", "", "private local document-store JSON; mutually exclusive with a fixed HTTP document source")
+	docSourceURL := flag.String("document-source-url", "", "fixed HTTPS authorized document source")
+	docSourceToken := flag.String("document-source-token-file", "", "private owner-only document source token file")
+	workspace := flag.String("workspace", "", "fixed workspace slug required for the HTTP document source")
 	audit := flag.String("audit", "", "private append-only content-free audit JSONL")
 	journal := flag.String("journal", "", "durable request nonce journal, mandatory")
 	cert := flag.String("tls-cert", "", "HTTPS certificate file")
@@ -92,6 +132,10 @@ func run() error {
 		}
 	} else if *cert == "" || *key == "" {
 		return errors.New("production requires HTTPS certificate and key")
+	}
+	resolveDocuments, e := documentSource(*documents, *docSourceURL, *docSourceToken, *workspace, *local)
+	if e != nil {
+		return e
 	}
 	var binding bindingFile
 	if e = decodePrivate(*bindings, 1<<20, &binding); e != nil {
@@ -145,7 +189,12 @@ func run() error {
 			return out, nil
 		}
 	}
-	handler, e := aisecurity.NewRuntime(aisecurity.RuntimeOptions{Catalog: catalog, Credentials: binding.Credentials, Targets: targets, Documents: docs, Audit: func(_ context.Context, a aisecurity.AuditRecord) error { return appendAudit(a) }, Journal: replay, AllowLoopback: *local, Concurrency: *concurrency})
+	handler, e := aisecurity.NewRuntime(aisecurity.RuntimeOptions{
+		Catalog: catalog, Credentials: binding.Credentials, Targets: targets,
+		Documents: docs, ResolveDocuments: resolveDocuments,
+		Audit:   func(_ context.Context, a aisecurity.AuditRecord) error { return appendAudit(a) },
+		Journal: replay, AllowLoopback: *local, Concurrency: *concurrency,
+	})
 	if e != nil {
 		return e
 	}
