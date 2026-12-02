@@ -65,6 +65,32 @@ func TestDiscoveryOpenMetadataDeepContract(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestDiscoveryOpenMetadataAdditionalServiceType(t *testing.T) {
+	const response = `{"data":[{"id":"11111111-1111-4111-8111-111111111111","name":"customers","serviceType":"SERVICE_TYPE","service":{"name":"service"},"database":{"name":"catalog"},"databaseSchema":{"name":"sales"},"columns":[{"name":"id","dataType":"STRING"}]}],"paging":{}}`
+	for _, service := range []string{"DynamoDB", "SQLite", "Cassandra", "Clickhouse", "Doris", "StarRocks", "Databend", "Clickzetta"} {
+		t.Run(service, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/tables" {
+					_, _ = w.Write([]byte(strings.Replace(response, "SERVICE_TYPE", service, 1)))
+					return
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			config := DiscoveryConfig{Provider: "openmetadata", System: strings.ToLower(service), Database: "catalog", Service: "service", Scopes: []string{"sales"}}
+			result, err := Discover(t.Context(), config, server.URL, "test-token", true)
+			if err != nil || len(result.Tables) != 1 || result.Coverage.Content != "not_collected" || result.Tables[0].PermissionsStatus != "unknown" {
+				t.Fatalf("unexpected OpenMetadata projection: %+v, %v", result, err)
+			}
+			for _, invalid := range []string{"postgresql", "https://invalid", ""} {
+				config.System = invalid
+				if _, err = Discover(t.Context(), config, server.URL, "test-token", true); err == nil {
+					t.Fatalf("accepted a mismatched or malformed service type %q", invalid)
+				}
+			}
+		})
+	}
+}
 func TestDiscoveryMySQLLive(t *testing.T) {
 	dsn := os.Getenv("SCARLET_MYSQL_TEST_DSN")
 	if dsn == "" {

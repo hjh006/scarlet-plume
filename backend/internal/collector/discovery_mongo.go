@@ -17,29 +17,103 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 )
 
-func discoverMongo(ctx context.Context, c DiscoveryConfig, dsn string, insecure, localDocker bool) (DiscoveryResult, error) {
-	u, e := url.Parse(dsn)
-	if e != nil || u.Scheme != "mongodb" || u.Hostname() == "" || strings.ContainsAny(u.Host, ",/@") || strings.TrimPrefix(u.Path, "/") != c.Database {
-		return DiscoveryResult{}, errors.New("MongoDB连接要求单主机mongodb URL与指定数据库")
+func mongoDiscoveryURI(dsn, database string) (*url.URL, bool, error) {
+	invalid := errors.New("MongoDB连接要求mongodb或mongodb+srv URL与指定数据库")
+	scheme, address, _ := strings.Cut(dsn, "://")
+	authority, suffix, hasPath := strings.Cut(address, "/")
+	if !hasPath || (scheme != "mongodb" && scheme != "mongodb+srv") {
+		return nil, false, invalid
 	}
-	for key := range u.Query() {
-		if key != "authSource" && key != "authMechanism" {
-			return DiscoveryResult{}, errors.New("MongoDB URL仅允许authSource/authMechanism选项，TLS由采集器强制")
+	userEnd := strings.LastIndexByte(authority, '@') + 1
+	hosts := strings.Split(authority[userEnd:], ",")
+	multipleHosts := len(hosts) > 1
+	if scheme == "mongodb+srv" && (multipleHosts || strings.Contains(hosts[0], ":") || net.ParseIP(hosts[0]) != nil) {
+		return nil, false, invalid
+	}
+	for _, host := range hosts {
+		if host == "" || strings.ContainsAny(host, "/@?#") {
+			return nil, false, invalid
 		}
 	}
-	opts := options.Client().ApplyURI(dsn).SetServerSelectionTimeout(5 * time.Second).SetConnectTimeout(5 * time.Second).SetMaxPoolSize(1).SetRetryWrites(false)
-	if localDocker {
-		opts.SetTLSConfig(nil)
-	} else if insecure && loopbackIP(u.Hostname()) != nil {
+	// net/url supports only one authority and rejects lists of bracketed IPv6
+	// hosts. Validate the shared path and query here and let the driver parse
+	// the untouched seed list.
+	u, e := url.Parse(scheme + "://" + authority[:userEnd] + hosts[0] + "/" + suffix)
+	if e != nil || u.Hostname() == "" || u.Fragment != "" || strings.TrimPrefix(u.Path, "/") != database {
+		return nil, false, invalid
+	}
+	query, e := url.ParseQuery(u.RawQuery)
+	if e != nil {
+		return nil, false, invalid
+	}
+	seen := make(map[string]bool, len(query))
+	for key, values := range query {
+		key = strings.ToLower(key)
+		if seen[key] || len(values) != 1 {
+			return nil, false, invalid
+		}
+		seen[key] = true
+		switch key {
+		case "authsource", "authmechanism", "replicaset", "appname", "tlscafile":
+		case "retrywrites":
+			if values[0] != "true" && values[0] != "false" {
+				return nil, false, invalid
+			}
+		case "w":
+			if values[0] != "majority" {
+				return nil, false, invalid
+			}
+		case "tls", "ssl":
+			if values[0] != "true" {
+				return nil, false, errors.New("MongoDB生产连接必须启用TLS")
+			}
+		default:
+			return nil, false, errors.New("MongoDB URL包含未支持的连接选项")
+		}
+	}
+	return u, multipleHosts, nil
+}
+
+func mongoDiscoveryOptions(dsn, database string, insecure, localDocker bool) (*options.ClientOptions, error) {
+	u, multipleHosts, e := mongoDiscoveryURI(dsn, database)
+	if e != nil {
+		return nil, e
+	}
+	requireTLS := false
+	for key := range u.Query() {
+		switch strings.ToLower(key) {
+		case "tls", "ssl", "replicaset", "tlscafile":
+			requireTLS = true
+		}
+	}
+	devLoopback := insecure && !requireTLS && u.Scheme == "mongodb" && !multipleHosts && loopbackIP(u.Hostname()) != nil
+	if devLoopback {
 		port := u.Port()
 		if port == "" {
 			port = "27017"
 		}
 		u.Host = net.JoinHostPort(loopbackIP(u.Hostname()).String(), port)
-		opts.ApplyURI(u.String())
-		opts.SetTLSConfig(nil)
+		dsn = u.String()
+	}
+	opts := options.Client().ApplyURI(dsn).SetServerSelectionTimeout(5 * time.Second).SetConnectTimeout(5 * time.Second).SetMaxPoolSize(1).SetRetryWrites(false)
+	if !requireTLS && (devLoopback || localDocker) {
+		opts.SetTLSConfig(nil).SetDirect(true)
 	} else {
-		opts.SetTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: u.Hostname()})
+		// The driver validates the certificate name for each resolved or advertised member.
+		config := opts.TLSConfig
+		if config == nil {
+			config = &tls.Config{}
+		}
+		config.MinVersion = tls.VersionTLS12
+		opts.SetTLSConfig(config)
+	}
+	return opts, nil
+}
+
+func discoverMongo(ctx context.Context, c DiscoveryConfig, dsn string, insecure, localDocker bool) (DiscoveryResult, error) {
+	opts, e := mongoDiscoveryOptions(dsn, c.Database, insecure, localDocker)
+	if e != nil {
+		return DiscoveryResult{}, e
 	}
 	client, e := mongo.Connect(opts)
 	if e != nil {

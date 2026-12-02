@@ -13,6 +13,7 @@ import (
 )
 
 func discoverMySQL(ctx context.Context, c DiscoveryConfig, dsn string, insecure, localDocker bool) (DiscoveryResult, error) {
+	tidb := c.Provider == "mysql" && c.System == "tidb"
 	cfg, e := mysql.ParseDSN(dsn)
 	if e != nil || cfg.Net != "tcp" || cfg.DBName != c.Database || cfg.MultiStatements || cfg.AllowAllFiles {
 		return DiscoveryResult{}, errors.New("MySQL连接要求单TCP主机、指定数据库且禁止multiStatements/local files")
@@ -48,15 +49,37 @@ func discoverMySQL(ctx context.Context, c DiscoveryConfig, dsn string, insecure,
 	if e = db.PingContext(ctx); e != nil {
 		return DiscoveryResult{}, errors.New("无法连接MySQL，请核对TLS、账号与权限")
 	}
-	tx, e := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	// TiDB's MySQL-compatible READ ONLY transaction option does not enforce
+	// access and can be disabled. Rely on the source SELECT-only account and
+	// the adapter's fixed read statements instead.
+	tx, e := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: !tidb, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return DiscoveryResult{}, errors.New("无法启动MySQL只读采集")
 	}
 	defer tx.Rollback()
+	if tidb {
+		// TiDB can override VERSION() for MySQL compatibility. Its own built-in
+		// function identifies the engine on the same connection used to read.
+		var build string
+		if err := tx.QueryRowContext(ctx, "SELECT TIDB_VERSION()").Scan(&build); err != nil || !strings.HasPrefix(build, "Release Version: ") {
+			return DiscoveryResult{}, errors.New("连接目标未能证实为TiDB，请核对实际数据库类型")
+		}
+	}
 	r := newDiscoveryResult()
 	r.Coverage.Permissions = "current_account_visible_grants"
 	r.Coverage.Warnings = append(r.Coverage.Warnings, "mysql_grants_only_current_account_not_effective_all_principals")
-	rows, e := tx.QueryContext(ctx, `SELECT TABLE_NAME,COALESCE(TABLE_COMMENT,'') FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME LIMIT 101`, c.Database)
+	query := `SELECT TABLE_NAME,COALESCE(TABLE_COMMENT,'') FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'`
+	args := []any{c.Database}
+	if tidb {
+		r.Coverage.Warnings = append(r.Coverage.Warnings, "tidb_read_only_requires_source_permissions")
+		if len(c.Scopes) > 0 {
+			query += " AND BINARY TABLE_NAME IN (" + strings.Repeat("?,", len(c.Scopes)-1) + "?)"
+			for _, scope := range c.Scopes {
+				args = append(args, scope)
+			}
+		}
+	}
+	rows, e := tx.QueryContext(ctx, query+" ORDER BY TABLE_NAME LIMIT 101", args...)
 	if e != nil {
 		return r, errors.New("无法读取MySQL表目录")
 	}

@@ -7,9 +7,27 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var openMetadataSystemPattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,39}$`)
+
+// OpenMetadataSystem normalizes a serviceType from OpenMetadata or a source declaration.
+func OpenMetadataSystem(value string) string {
+	value = strings.ToLower(value)
+	switch value {
+	case "postgres":
+		return "postgresql"
+	case "azuresql":
+		return "mssql"
+	}
+	if !openMetadataSystemPattern.MatchString(value) {
+		return ""
+	}
+	return value
+}
 
 type deepMetadataColumn struct {
 	Name            string `json:"name"`
@@ -38,6 +56,10 @@ type deepMetadataTable struct {
 }
 
 func discoverOpenMetadata(ctx context.Context, c DiscoveryConfig, endpoint, token string, insecure, localDocker bool) (DiscoveryResult, error) {
+	expectedSystem := OpenMetadataSystem(c.System)
+	if expectedSystem == "" {
+		return DiscoveryResult{}, errors.New("请填写有效的OpenMetadata服务类型")
+	}
 	base, e := metadataURL(endpoint, insecure)
 	if localDocker {
 		if err := ValidateDiscoveryConnection(c, DiscoveryConnection{DSN: endpoint, LocalDocker: true}); err != nil {
@@ -102,14 +124,8 @@ func discoverOpenMetadata(ctx context.Context, c DiscoveryConfig, endpoint, toke
 			return r, errors.New("OpenMetadata缺少data字段")
 		}
 		for _, row := range page.Data {
-			system := strings.ToLower(row.ServiceType)
-			if system == "postgres" {
-				system = "postgresql"
-			}
-			if system == "azuresql" {
-				system = "mssql"
-			}
-			if system == "" || system != c.System {
+			system := OpenMetadataSystem(row.ServiceType)
+			if system != expectedSystem {
 				return r, errors.New("OpenMetadata服务类型缺失或与任务声明的数据库类型不一致")
 			}
 			if row.Service.FQN != c.Service && row.Service.Name != c.Service {

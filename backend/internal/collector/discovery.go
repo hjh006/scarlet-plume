@@ -397,7 +397,10 @@ func ValidateDiscoveryResult(c DiscoveryConfig, r DiscoveryResult) error {
 		}
 		seen[key] = true
 		scope := t.Schema
-		if c.Provider == "mongodb" {
+		if c.Provider == "mysql" && c.System == "tidb" && t.Schema != c.Database {
+			return errors.New("TiDB采集表必须归属任务数据库")
+		}
+		if c.Provider == "mongodb" || c.Provider == "mysql" && c.System == "tidb" {
 			scope = t.Name
 		}
 		if len(c.Scopes) > 0 && !slices.Contains(c.Scopes, scope) {

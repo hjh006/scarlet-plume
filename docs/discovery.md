@@ -18,13 +18,29 @@
 | --- | --- | --- | --- | --- | --- |
 | PostgreSQL 原生 | schema、表、字段、类型、注释、约束、可见ACL、RLS范围 | 现有源内格式聚合；客户侧自定义RE2/词典受限样本 | 现有可见授权，受账号范围限制 | 未采集，unknown | PostgreSQL18、SCRAM只读角色，真实样本验证 |
 | MySQL / MariaDB 原生 | 数据库、表、字段、类型、注释、可空性、约束 | 客户侧关键词/RE2/精确词典，样本不出客户环境 | 当前账号SHOW GRANTS；不等于全体主体有效权限。MariaDB认证条款从授权字符串移除 | 未采集，unknown | MySQL8.4与MariaDB11.8真实Docker验证；使用同一标准驱动与独立样本入口 |
-| MongoDB 原生 | 集合、JSON Schema validator声明字段及说明、受限文档字段路径、类型 | 客户侧受限文档，嵌套对象路径；数组元素不推断 | 未采集源ACL，unknown | 未采集，unknown | MongoDB8.0真实Docker通过；只读角色、嵌套对象和词典命中 |
+| TiDB 原生 | 数据库、表、字段、类型、注释、约束，可按表名限定 | 同一客户侧聚合规则，样本留在客户环境 | 当前账号可见授权，应使用仅有 `SELECT` 权限的独立账号 | 未采集，unknown | TiDB 8.5.7 隔离真实实例验证 TLS、表范围及汇总；普通 MySQL 目标拒绝作为 TiDB 采集 |
+| MongoDB 原生 | 集合、JSON Schema validator声明字段及说明、受限文档字段路径、类型 | 客户侧受限文档，嵌套对象路径；数组元素不推断 | 未采集源ACL，unknown | 未采集，unknown | MongoDB 8.0 真实合成库，覆盖只读角色、嵌套对象、词典命中及 TLS 副本集种子连接 |
 | OpenMetadata 深目录 | service/database/schema/table/column、嵌套字段、注释、标签、约束 | 不读取源数据值，标签与元数据规则仅为候选 | 源数据库ACL unknown；OpenMetadata owners不当作源ACL | `/v1/lineage/table/{id}` 一跳边，权限拒绝记unknown | 真实OpenMetadata2.0.7与官方PostgreSQL采集工作流已联调；新增源表/视图自动同步、真实401使旧批次失效、目录证据及报告通过；其他源系统仍须分别验收 |
 | 本地文件 `local_files` | 匿名文件资产、格式、大小、修改时间、来源专用HMAC摘要 | TXT/CSV/JSON/JSONL、DOCX主文档与PPTX文字；显式本地Poppler PDF文本层、Tesseract图片OCR | 不推定文件有效ACL，unknown | 不推定业务血缘，unknown | 真实本地提取、隔离PostgreSQL资产/候选/指纹查询；原名、路径及正文不上送，格式和预算边界见[文件与指纹说明](file-content-and-value-evidence.md) |
 
-SQL Server、Oracle、DB2、Hive、ClickHouse、Snowflake、BigQuery、Redshift、Trino、Presto、Spark、Databricks 通过客户已有 OpenMetadata 连接器进入同一深元数据适配链路。平台任务须填写实际系统类型并严格绑定 service/database/schema；返回的serviceType必须与任务声明一致，缺失或矛盾时拒绝该批次。此链路不是这些数据库的原生连接驱动；能见字段取决于客户 OpenMetadata 版本、权限及其实际采集结果。不能从元数据服务所有者推断数据库授权，不能从同名字段推断精确访问关系。
+客户已有 OpenMetadata 时，可通过同一深元数据适配链路接入 SQL Server、Oracle、DB2、Hive、ClickHouse、Snowflake、BigQuery 等来源。来源配置允许填写 OpenMetadata 实际使用的数据库服务类型，例如 `SQLite`、`DynamoDB`、`Cassandra`、`Couchbase`、`Doris` 或 `StarRocks`。平台严格绑定 service/database/schema，并核对每张返回表的 `serviceType`，缺失或矛盾时拒绝该批次。该方式的覆盖取决于客户使用的 OpenMetadata 版本和实际采集结果。源数据库权限及内容值保持未知，必须分别验收。服务类型见 [OpenMetadata databaseService schema](https://github.com/open-metadata/OpenMetadata/blob/main/openmetadata-spec/src/main/resources/json/schema/entity/services/databaseService.json)。
+
+列式和分析数据库可选择 `Clickhouse`、`Doris`、`StarRocks`、`Databend`、`Clickzetta` 等服务类型。已用合成目录响应核对这些服务类型的表、字段和服务类型不匹配拒绝。客户侧仍须使用自己的 OpenMetadata 版本和授权账号核对服务、库、schema 与实际覆盖。OceanBase、openGauss、GaussDB、达梦、人大金仓和 TDengine 需按实际版本确认兼容协议或目录连接器及读权限。
+
+TiDB 来源在「接入方式」选 MySQL，在「数据库产品」选 TiDB。客户侧需更新采集器，沿用 `SCARLET_DISCOVERY_DSN`，填写指定库的 MySQL 协议 DSN 和可验证 TLS 配置。授权范围填写表名；留空时按账号可见范围采集。采集器在同一连接核验 `TIDB_VERSION()`，发出的采集语句限于读取。只读权限由源端账号授权落实。 [TiDB 只读事务兼容说明](https://docs.pingcap.com/tidb/stable/sql-statement-start-transaction/)
 
 每轮最多100表、10,000字段；单表最多1,000字段。原生内容采样最多前10表、每表200行，MySQL及PostgreSQL自定义采样最多前16字段，每个值最多256字节。MongoDB字段推断最多8层，不穷举数组结构。前缀样本不是随机抽样、全库扫描或人数统计。读取失败、预算、格式和权限限制保留在coverage/warnings。原生连接均为只读操作；MySQL/MariaDB使用只读一致性事务。
+
+### MongoDB 托管实例与客户侧副本集
+
+客户侧的 `SCARLET_DISCOVERY_DSN` 接受单主机、多个种子主机和 DNS SRV 地址。连接串路径须写明任务中的数据库，身份验证库可单独指定 `authSource`。常见 Atlas URI 的 `appName`、`w=majority` 和 `retryWrites` 选项可以保留。采集器会关闭可重试写入。专用 DNS 和数据库节点都必须在运行采集器的网络内可达。
+
+```text
+mongodb://reader:<密码>@mongo-a.example.net:27017,mongo-b.example.net:27017/inventory?authSource=admin&replicaSet=prod&tlsCAFile=%2Fetc%2Fscarlet%2Fprivate-ca.pem
+mongodb+srv://reader:<密码>@cluster.example.net/inventory?retryWrites=true&w=majority&appName=Scarlet
+```
+
+生产连接逐节点校验证书链和主机名，使用 TLS 1.2 或更新版本。私有 CA 可通过 `tlsCAFile` 指向采集机上的 PEM 文件，路径按 URI 规则编码。现有明文开发选项固定到已配置的单个样例节点。MongoDB 8.0 合成副本集已验证私有 CA、多个种子、受控 DNS SRV/TXT 解析及主机名不匹配拒绝。实际客户 DNS 和托管集群仍需联调。 [MongoDB 连接串格式](https://www.mongodb.com/docs/manual/reference/connection-string-formats/) · [MongoDB Go 驱动 TLS](https://www.mongodb.com/docs/drivers/go/current/security/tls/)
 
 ## 识别规则和分类
 

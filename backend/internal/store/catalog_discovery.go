@@ -85,7 +85,7 @@ func validDiscoverySource(i DiscoverySourceInput) bool {
 			return false
 		}
 	case "mysql", "mariadb":
-		if i.System != "mysql" && i.System != "mariadb" {
+		if i.System != "mysql" && i.System != "mariadb" && !(i.Provider == "mysql" && i.System == "tidb") {
 			return false
 		}
 	case "mongodb":
@@ -93,12 +93,7 @@ func validDiscoverySource(i DiscoverySourceInput) bool {
 			return false
 		}
 	case "openmetadata":
-		if !validCheckText(i.Service, 256) {
-			return false
-		}
-		switch i.System {
-		case "postgresql", "mysql", "mariadb", "mongodb", "mssql", "oracle", "db2", "hive", "clickhouse", "snowflake", "bigquery", "redshift", "trino", "presto", "spark", "databricks":
-		default:
+		if !validCheckText(i.Service, 256) || collector.OpenMetadataSystem(i.System) == "" {
 			return false
 		}
 	default:
@@ -107,6 +102,9 @@ func validDiscoverySource(i DiscoverySourceInput) bool {
 	return true
 }
 func (s *Store) SaveDiscoverySource(ctx context.Context, workspaceID, actorID, id int64, i DiscoverySourceInput, tokenHash string) (DiscoverySource, error) {
+	if i.Provider == "openmetadata" {
+		i.System = collector.OpenMetadataSystem(i.System)
+	}
 	if i.Scopes == nil {
 		i.Scopes = []string{}
 	}

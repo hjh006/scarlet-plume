@@ -24,7 +24,7 @@ func canonicalCatalogSystem(system string) string {
 }
 func catalogFlowTargetKey(system, source, database, schema, table string) string {
 	canonical := canonicalCatalogSystem(system)
-	if (canonical == "mysql" || canonical == "mariadb") && schema == database {
+	if (canonical == "mysql" || canonical == "mariadb" || canonical == "tidb") && schema == database {
 		schema = ""
 	}
 	return flowID(canonical, source, database, schema, table)
