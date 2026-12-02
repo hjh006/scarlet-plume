@@ -17,6 +17,8 @@ func (s *server) activityRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT "+base+"/{activity}", s.workspace(false, s.updateActivity))
 	mux.HandleFunc("GET "+base+"/{activity}/history", s.workspace(false, s.activityHistory(false)))
 	mux.HandleFunc("GET "+base+"/{activity}/history/export", s.workspace(false, s.activityHistory(true)))
+	mux.HandleFunc("GET "+base+"/{activity}/ai-application", s.workspace(false, s.getAIActivityApplication))
+	mux.HandleFunc("PUT "+base+"/{activity}/ai-application", s.workspace(true, s.putAIActivityApplication))
 }
 
 func optionalQueryID(w http.ResponseWriter, r *http.Request, key string) (int64, bool) {
