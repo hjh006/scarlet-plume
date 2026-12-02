@@ -10,6 +10,18 @@ const mediaDigests=computed(()=>Array.isArray(decision.value.mediaDigests)?decis
 const sourceDigests=computed(()=>Array.isArray(decision.value.sourceDigests)?decision.value.sourceDigests.filter((value):value is string=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value)):[])
 const mediaVersion=computed(()=>aiMediaVersionLabel(decision.value.mediaInspectionVersion))
 const cases=computed(()=>Array.isArray(props.record.cases)?props.record.cases.filter((item):item is AIRecord=>typeof item==='object' && item!==null):[])
+const contextFindings = computed(() => {
+  if (!Array.isArray(decision.value.coverage)) return []
+  const sources: Record<string, string> = { request: '调用请求', document: '知识资料', tool_output: '工具返回', model_output: '模型输出' }
+  const states: Record<string, string> = { clear: '未命中规则', observed: '命中观察规则', blocked: '已按策略拦截', authority_override: '指令覆盖', role_impersonation: '冒充系统角色', protected_prompt_request: '索取受保护提示词' }
+  const contentCoverage: Record<string, string> = { model_input_text_redacted_v1: '模型请求文本已脱敏', model_output_text_redacted_v1: '模型返回文本已脱敏', text_attachment_input_checked_v1: '已检查内联文本附件' }
+  return decision.value.coverage.flatMap(key => {
+    if (typeof key !== 'string') return []
+    if (Object.hasOwn(contentCoverage, key)) return [{key, label: contentCoverage[key]!}]
+    const match = /^context_guard_(v[12])_(request|document|tool_output|model_output)_(?:rule_)?(clear|observed|blocked|authority_override|role_impersonation|protected_prompt_request)$/.exec(key)
+    return match ? [{key, label: sources[match[2]!] + ' · ' + states[match[3]!] + ' · ' + match[1] }] : []
+  })
+})
 function outcome(value:unknown) {
   if(typeof value==='object' && value!==null && !Array.isArray(value)) return aiDecisionLabel(value as AIRecord)
   return ({allow:'允许',deny:'拒绝',passed:'通过',failed:'未通过',configured:'按配置可用范围与审批门槛',not_applicable:'当前范围不适用'} as Record<string,string>)[String(value)] || aiText(value) || '未提供'
@@ -33,6 +45,7 @@ function outcome(value:unknown) {
       <div v-if="decision.taskId"><dt>完整祖先租约摘要</dt><dd class="mono">{{ aiString(decision,'leaseChainDigest') || '未提供，不能以当前租约回填历史决策' }}</dd></div>
       <div v-if="sourceDigests.length"><dt>实际来源正文摘要</dt><dd><span v-for="digest in sourceDigests" :key="digest" class="table-secondary mono">{{ digest }}</span></dd></div>
       <div><dt>采用规则</dt><dd>{{ aiText(decision.rules) || '未列出' }}</dd></div>
+      <div v-if="contextFindings.length"><dt>内容防护</dt><dd><span v-for="item in contextFindings" :key="item.key" class="table-secondary">{{ item.label }}</span></dd></div>
       <div v-if="mediaDigests.length"><dt>媒体检测绑定摘要</dt><dd><span v-for="digest in mediaDigests" :key="digest" class="table-secondary mono">{{ digest }}</span></dd></div>
       <div v-if="mediaDigests.length"><dt>媒体检测版本</dt><dd>{{ mediaVersion }}</dd></div>
       <div><dt>独立批准</dt><dd>{{ decision.requiresApproval===true?'需要批准':decision.requiresApproval===false?'本次未要求':'未提供' }}</dd></div>

@@ -174,10 +174,24 @@ export function validateAIConfigurationExtensions(configuration:AIRecord):void {
     if(item && typeof item==='object') validateAIAuthorizationExpiry(item.authorizationExpiresAt)
   }
   for(const model of records('models')) if(model && typeof model==='object' && !['','json','openai_chat'].includes(String(model.responseFormat ?? ''))) throw new Error('模型响应格式仅支持默认 JSON 或严格 OpenAI Chat 文本响应。')
-  for(const model of records('models'))if(model && typeof model==='object')validateAIMedia(model.media)
+  for (const model of records('models')) {
+    if (!model || typeof model !== 'object') continue
+    validateAIMedia(model.media)
+    if (model.allowTextAttachments !== undefined && typeof model.allowTextAttachments !== 'boolean') throw new Error('附件检测配置必须明确启用或关闭。')
+    const categories = model.redactTextCategories ?? []
+    if (!Array.isArray(categories) || new Set(categories).size !== categories.length ||
+        categories.some(category => !['email','phone','national_id','financial_account'].includes(category))) {
+      throw new Error('模型文本脱敏类别仅支持 email、phone、national_id、financial_account，且不可重复。')
+    }
+    if ((model.allowTextAttachments || categories.length) && model.responseFormat !== 'openai_chat') throw new Error('请先选择严格 OpenAI Chat 响应格式，再启用文本脱敏或附件检测。')
+  }
   for(const doc of records('documents'))if(doc && typeof doc==='object')validateAIDataUse(doc.usePolicy)
   for(const kind of ['models','tools'])for(const destination of records(kind))if(destination && typeof destination==='object')validateAIDataHandling(destination.handling)
-  for(const app of records('applications'))if(app && typeof app==='object' && app.requireTask!==undefined && typeof app.requireTask!=='boolean')throw new Error('应用强制任务约束应为布尔值。')
+  for(const app of records('applications')) {
+    if(!app || typeof app!=='object') continue
+    if(app.requireTask!==undefined && typeof app.requireTask!=='boolean')throw new Error('应用强制任务约束应为布尔值。')
+    if(app.contextProtection!==undefined && !['','observe','block','observe_v2','block_v2'].includes(app.contextProtection as string))throw new Error('请选择受支持的上下文指令防护模式。')
+  }
   for(const tool of records('tools')) if(tool && typeof tool==='object') validateAIToolProtocol(tool)
   const policy=configuration.policy && typeof configuration.policy==='object'?configuration.policy as AIRecord:{}
   for(const key of ['maxInputBytes','maxOutputBytes'])if(policy[key]!==undefined && (!Number.isSafeInteger(policy[key]) || Number(policy[key])<1 || Number(policy[key])>aiMaxModelWireBytes))throw new Error('输入／输出 wire 上限应为 1—16777216 字节的整数；文本和 JSON 检测仍受检测器独立预算限制。')

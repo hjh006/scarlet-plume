@@ -486,6 +486,9 @@ func (g *gatewayHandler) mcpVisibleTools(c Config, identity Identity) ([]gateway
 	for _, binding := range g.tools {
 		for _, tool := range c.Tools {
 			if tool.ID == binding.ToolID && tool.Enabled && tool.Protocol == "mcp_http" && slices.Contains(app.ToolIDs, tool.ID) && slices.Contains(tool.AllowedApplicationIDs, app.ID) && slices.Contains(tool.AllowedPrincipalIDs, principal.ID) && slices.Contains(tool.Actions, binding.Action) {
+				if statement, required := requiredMCPArtifact(c.Policy.ArtifactProvenance, tool); required && statement.Digest == "" {
+					continue
+				}
 				out = append(out, gatewayMCPVisibleTool{binding, tool})
 			}
 		}

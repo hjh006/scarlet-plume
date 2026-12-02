@@ -221,6 +221,13 @@ func TestGatewayV3FallbackUnknownBudgetParentRaceAndSharedCircuit(t *testing.T) 
 	}
 	second := <-grants
 	gatewayAssertUsage(t, f, first.MaxCostMicros+second.MaxCostMicros, 0)
+	finops, e := f.repo.GatewayFinOps(t.Context(), f.ws.ID, f.user.ID, in.ParentRequestID, "")
+	if e != nil || len(finops.Items) != 2 ||
+		finops.Items[0].ReservationID != second.ReservationID || finops.Items[0].ProviderID != "alternate" ||
+		finops.Items[0].Attempt != 1 || finops.Items[0].ProviderUsage != nil ||
+		finops.Items[1].ReservationID != first.ReservationID || finops.Items[1].State != "unknown" {
+		t.Fatalf("fallback attempts were merged or attributed to the wrong reservation: %+v %v", finops, e)
+	}
 	bad := alt
 	bad.ParentRequestID = "foreign-parent"
 	bad.RequestID = "foreign-attempt"

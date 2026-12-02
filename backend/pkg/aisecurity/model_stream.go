@@ -29,7 +29,7 @@ func (u *modelUsage) valid() bool {
 
 // assembleModelStream holds every byte until a complete, strictly typed SSE
 // completion has been checked. Delta boundaries have no DLP significance.
-func assembleModelStream(reader io.Reader, model Model, limit int, bifrost bool, fresh func() bool) ([]byte, error) {
+func assembleModelStream(reader io.Reader, model Model, limit int, bifrost bool, fresh func() bool, responseID *string) ([]byte, error) {
 	bad := errors.New("model stream incomplete or unsupported")
 	expected := model.UpstreamModel
 	if expected == "" {
@@ -154,6 +154,9 @@ func assembleModelStream(reader io.Reader, model Model, limit int, bifrost bool,
 	}
 	if scanner.Err() != nil || wire.N == 0 || len(data) != 0 || !done || usage == nil || usage.TotalTokens == nil || !fresh() {
 		return nil, bad
+	}
+	if responseID != nil {
+		*responseID = id
 	}
 	return json.Marshal(map[string]any{"object": "chat.completion", "model": expected, "choices": []any{map[string]any{"index": 0, "message": map[string]string{"role": "assistant", "content": text.String()}, "finish_reason": finish}}, "usage": usage})
 }

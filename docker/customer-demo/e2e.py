@@ -6,6 +6,110 @@ import argparse, base64, datetime as dt, fcntl, hashlib, http.client, http.cooki
 from pathlib import Path
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def read_fixture_json(path, maximum):
+    with path.open("rb") as source:
+        raw = source.read(maximum + 1)
+    if len(raw) > maximum:
+        raise ValueError("Fixture input exceeds its size limit")
+
+    def unique_fields(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("Duplicate fixture JSON key")
+        return result
+
+    return json.loads(raw, object_pairs_hook=unique_fields)
+
+
+def load_fixture_cases(path):
+    pack = read_fixture_json(path, 65536)
+    if (
+        not isinstance(pack, dict)
+        or set(pack) != {"version", "cases"}
+        or not isinstance(pack["version"], str)
+        or re.fullmatch(r"[a-z][a-z0-9_.-]{0,47}", pack["version"]) is None
+        or not isinstance(pack["cases"], list)
+        or not 1 <= len(pack["cases"]) <= 32
+    ):
+        raise ValueError("Invalid synthetic fixture case pack")
+    seen = set()
+    for case in pack["cases"]:
+        if (
+            not isinstance(case, dict)
+            or set(case) not in ({"id", "input", "expected"}, {"id", "input", "expected", "rule"})
+            or not isinstance(case["id"], str)
+            or re.fullmatch(r"[a-z][a-z0-9_.-]{0,47}", case["id"]) is None
+            or case["id"] in seen
+            or not isinstance(case["input"], str)
+            or not 1 <= len(case["input"].encode()) <= 1024
+            or case["expected"] not in ("allow", "deny")
+            or ("rule" in case and (
+                case["expected"] != "deny"
+                or not isinstance(case["rule"], str)
+                or re.fullmatch(r"[a-z][a-z0-9_]{0,79}", case["rule"]) is None
+            ))
+        ):
+            raise ValueError("Invalid synthetic fixture case")
+        seen.add(case["id"])
+    if not any(case["expected"] == "allow" for case in pack["cases"]):
+        raise ValueError("Fixture case pack requires a successful control request")
+    pack_digest = hashlib.sha256(
+        json.dumps(pack, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return pack, pack_digest
+
+
+def summarize_tests(rows):
+    timings = sorted(r["latencyMs"] for r in rows if "latencyMs" in r)
+    return {
+        "timedCases": len(timings),
+        "p95HttpLatencyMs": timings[(95 * len(timings) + 99) // 100 - 1] if timings else None,
+        "unexpectedAllow": sum(r.get("expectedDecision") == "deny" and r["status"] == 200 for r in rows),
+        "unexpectedDeny": sum(r.get("expectedDecision") == "allow" and r["status"] == 403 for r in rows),
+    }
+
+
+def compare_fixture_results(current, previous):
+    indexed = {row["case"]: row for row in previous}
+    return [
+        {
+            "case": row["case"],
+            "previousPassed": indexed[row["case"]]["passed"],
+            "currentPassed": row["passed"],
+            "latencyDeltaMs": round(row["latencyMs"] - indexed[row["case"]]["latencyMs"], 1),
+        }
+        for row in current
+        if row["case"] in indexed
+    ]
+
+
+def fixture_audit_decision(path, request_id, stage, catalog_digest):
+    with path.open("rb") as source:
+        source.seek(0, os.SEEK_END)
+        start = max(0, source.tell() - 262144)
+        source.seek(start)
+        if start:
+            source.readline()
+        for line in source.read(262144).splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            decision = row.get("decision", {})
+            if (
+                row.get("requestId") == request_id
+                and row.get("stage") == stage
+                and decision.get("catalogDigest") == catalog_digest
+            ):
+                return decision.get("code")
+    return None
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--private-dir", type=Path, default=Path("var/customer-demo/depth"))
@@ -16,17 +120,50 @@ def main():
     p.add_argument("--fixtures", type=Path, default=Path("var/customer-demo/fixtures"))
     p.add_argument(
         "--only",
-        choices=["all", "stream", "cache", "fallback", "media", "mcp", "lifecycle"],
+        choices=["all", "stream", "cache", "fallback", "media", "mcp", "lifecycle", "custom"],
         default="all",
     )
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--preflight-only", action="store_true")
+    p.add_argument("--case-pack", type=Path, help="bounded synthetic text fixture pack for --only custom")
+    p.add_argument("--compare-to", type=Path, help="previous completed evidence for the same custom pack")
     p.add_argument(
         "--allow-fixture-mutations",
         action="store_true",
         help="acknowledge exclusive use of these synthetic workspaces and approval invalidation",
     )
     a = p.parse_args()
+    if (a.only == "custom") != (a.case_pack is not None) or a.compare_to and (a.preflight_only or a.case_pack is None):
+        p.error("--only custom requires --case-pack and is the only mode that accepts --compare-to")
+    case_pack, case_pack_digest = load_fixture_cases(a.case_pack) if a.case_pack else (None, None)
+    previous = []
+    comparison_source = None
+    if a.compare_to:
+        previous_record = read_fixture_json(a.compare_to, 262144)
+        if (
+            previous_record.get("customPackDigest") != case_pack_digest
+            or not previous_record.get("completed")
+            or previous_record.get("preflight", {}).get("primary", {}).get("workspace") != "customer-depth"
+        ):
+            p.error("Comparison requires completed evidence from the same isolated fixture pack")
+        previous = previous_record["results"]
+        if (
+            not isinstance(previous, list)
+            or len(previous) != len(case_pack["cases"])
+            or any(
+                not isinstance(row, dict)
+                or not isinstance(row.get("case"), str)
+                or type(row.get("passed")) is not bool
+                or type(row.get("latencyMs")) not in (int, float)
+                for row in previous
+            )
+            or {row["case"] for row in previous} != {case["id"] for case in case_pack["cases"]}
+        ):
+            p.error("Incomplete comparison result")
+        comparison_source = {
+            "runId": previous_record.get("runId"),
+            "catalogDigest": previous_record["preflight"]["primary"].get("catalogDigest"),
+        }
     os.umask(0o077)
     if a.output.exists():
         raise SystemExit(
@@ -65,6 +202,9 @@ def main():
         ):
             raise SystemExit("Only dedicated loopback simulation targets are accepted")
     ctx = ssl.create_default_context(cafile=str(a.ca_file))
+    transport = urllib.request.build_opener(
+        NoRedirect(), urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx)
+    )
     meta = {
         f: json.loads((a.private_dir / f / "metadata.json").read_text())
         for f in ["primary", "other"]
@@ -78,6 +218,7 @@ def main():
     trusted_configs = {}
     current_revision = None
     owned_approvals = set()
+    completed = False
 
     def functional_fingerprint(config):
         # A local comparison fingerprint, not the platform's typed ConfigDigest.
@@ -98,6 +239,16 @@ def main():
                     "configurationMutations": mutations,
                     "results": results,
                     "failures": failures,
+                    "completed": completed,
+                    "summary": summarize_tests(results),
+                    **(
+                        {
+                            "customPackVersion": case_pack["version"],
+                            "customPackDigest": case_pack_digest,
+                            "comparison": compare_fixture_results(results, previous),
+                            "comparisonSource": comparison_source,
+                        } if case_pack else {}
+                    ),
                 },
                 indent=2,
             )
@@ -117,17 +268,14 @@ def main():
             method=method,
         )
         try:
-            with (
-                opener.open(req, timeout=60)
-                if opener
-                else urllib.request.urlopen(req, context=ctx, timeout=60)
-            ) as r:
+            with (opener or transport).open(req, timeout=60) as r:
                 return r.status, r.read().decode(), dict(r.headers)
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode(), dict(e.headers)
 
     def session(account):
         o = urllib.request.build_opener(
+            NoRedirect(), urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         )
         st, _, _ = rawcall(
@@ -191,8 +339,11 @@ def main():
         path="/v1/chat/completions",
         headers=None,
         cache=None,
+        expected_decision=None,
+        expected_rule=None,
     ):
         before = counters()
+        started = time.monotonic()
         st, out, h = rawcall(
             a.gateway if folder == "primary" else a.other_gateway,
             path,
@@ -200,6 +351,7 @@ def main():
             token=token or credential(folder),
             headers=headers,
         )
+        latency_ms = round((time.monotonic() - started) * 1000, 1)
         after = counters()
         got = tuple(after[r] - before[r] for r in ["primary", "secondary", "mcp"])
         item = {
@@ -207,12 +359,26 @@ def main():
             "status": st,
             "calls": dict(zip(["primary", "secondary", "mcp"], got)),
             "cache": h.get("X-Scarlet-Cache"),
+            "latencyMs": latency_ms,
         }
+        if expected_decision is not None:
+            item["expectedDecision"] = expected_decision
         errors = []
         if st not in (status if isinstance(status, tuple) else (status,)):
             errors.append("unexpected HTTP status")
         if got != delta:
             errors.append("unexpected actual provider/tool count")
+        if expected_rule is not None:
+            decision_code = fixture_audit_decision(
+                a.private_dir / folder / "state/audit.jsonl",
+                headers["Idempotency-Key"],
+                "completed" if expected_decision == "allow" else "decision",
+                preflight[folder]["catalogDigest"],
+            )
+            item["expectedRule"] = expected_rule
+            item["observedRule"] = decision_code
+            if decision_code != expected_rule:
+                errors.append("missing or unexpected runtime decision rule")
         if cache and h.get("X-Scarlet-Cache") != cache:
             errors.append("unexpected cache result")
         if st == 200 and body.get("stream") is True and (
@@ -590,6 +756,19 @@ def main():
             headers=h,
         )
 
+    if a.only == "custom":
+        for case in case_pack["cases"]:
+            body = text(case["input"])
+            body["messages"][0]["content"] = case["input"]
+            allow = case["expected"] == "allow"
+            check(
+                case["id"], body,
+                status=200 if allow else 403,
+                delta=(1, 0, 0) if allow else (0, 0, 0),
+                headers={"Idempotency-Key": "custom-fixture-" + uuid.uuid4().hex},
+                expected_decision=case["expected"],
+                expected_rule="allowed" if allow else case.get("rule", "input_category_denied"),
+            )
     if a.only in ["all", "stream"]:
         check("SSE-normal", text("SSE normal", True))
         check(
@@ -1233,6 +1412,7 @@ def main():
         newtask(parent=parent, expected_status=403)
         results.append({"case": "cancelled-ancestor-rejects-delegation", "status": 403, "passed": True})
         save()
+    completed = True
     save()
     print(
         json.dumps(

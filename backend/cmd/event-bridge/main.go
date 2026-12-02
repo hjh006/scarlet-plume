@@ -21,20 +21,42 @@ import (
 
 func main() {
 	origin := flag.String("url", "", "fixed Scarlet Plume HTTPS origin")
-	format := flag.String("format", "normalized", "normalized, wazuh, wazuh_context or pgaudit")
-	file := flag.String("file", "", "read a single alert file instead of stdin")
+	format := flag.String("format", "normalized", "normalized, wazuh, wazuh_context, pgaudit or ai_artifact_scan")
+	file := flag.String("file", "", "read a single input file instead of stdin")
+	assetID := flag.Int64("asset-id", 0, "existing workspace asset for AI artifact scan")
+	artifactKind := flag.String("artifact-kind", "", "independently selected AI artifact kind: model_weights or dataset")
+	artifactSHA256 := flag.String("artifact-sha256", "", "independently recorded SHA-256 for the selected artifact")
+	scannerID := flag.String("scanner-id", "", "independently approved scanner ID")
+	projectOnly := flag.Bool("project-only", false, "emit projected AI artifact findings as JSON lines without sending them")
 	local := flag.Bool("local", false, "allow local Docker app or loopback HTTP")
 	flag.Parse()
 	if flag.NArg() != 0 {
-		stop("use -file for a Wazuh Integrator alert path")
+		stop("use -file to specify the input file")
 	}
-	u, err := url.Parse(*origin)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || u.Scheme != "https" && (u.Scheme != "http" || !*local || !(u.Hostname() == "app" || u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())) {
-		stop("provide a fixed HTTPS origin, or a local origin with -local")
+	inputFormat := *format
+	artifactScan := inputFormat == artifactScanFormat
+	pin := artifactScanPin{Kind: *artifactKind, SHA256: *artifactSHA256, ScannerID: *scannerID}
+	if artifactScan && !pin.valid() {
+		stop("provide an independent artifact kind, SHA-256 and approved scanner ID")
 	}
-	token := os.Getenv("SCARLET_OPERATIONS_TOKEN")
-	if token == "" || len(token) > 1024 || strings.ContainsAny(token, " \r\n\t") {
-		stop("set SCARLET_OPERATIONS_TOKEN in the integration environment")
+	if !artifactScan && (*projectOnly || *artifactKind != "" || *artifactSHA256 != "" || *scannerID != "") {
+		stop("artifact pins and offline projection require -format ai_artifact_scan")
+	}
+	if *assetID < 0 || *assetID > 0 && !artifactScan {
+		stop("provide a positive asset ID for AI artifact scan")
+	}
+	var u *url.URL
+	var token string
+	var err error
+	if !*projectOnly {
+		u, err = url.Parse(*origin)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || u.Scheme != "https" && (u.Scheme != "http" || !*local || !(u.Hostname() == "app" || u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())) {
+			stop("provide a fixed HTTPS origin, or a local origin with -local")
+		}
+		token = os.Getenv("SCARLET_OPERATIONS_TOKEN")
+		if token == "" || len(token) > 1024 || strings.ContainsAny(token, " \r\n\t") {
+			stop("set SCARLET_OPERATIONS_TOKEN in the integration environment")
+		}
 	}
 	var reader io.Reader = os.Stdin
 	var opened *os.File
@@ -46,26 +68,73 @@ func main() {
 		defer opened.Close()
 		reader = opened
 	}
-	raw, err := io.ReadAll(io.LimitReader(reader, 1<<20+1))
-	if err != nil || len(raw) > 1<<20 {
+	maxBytes := 1 << 20
+	if artifactScan {
+		maxBytes = artifactScanMaxBytes
+	}
+	raw, err := io.ReadAll(io.LimitReader(reader, int64(maxBytes)+1))
+	if err != nil || len(raw) > maxBytes {
 		stop("alert exceeds source-side size limit")
 	}
-	event, err := projectEvent(*format, raw)
-	if err != nil {
-		stop("unsupported or incomplete alert metadata")
+	var bodies [][]byte
+	if artifactScan {
+		var events []store.SecurityEventInput
+		events, err = projectArtifactScan(raw, pin, *assetID, time.Now())
+		if err == nil {
+			for _, event := range events {
+				var body []byte
+				body, err = json.Marshal(event)
+				if err != nil {
+					break
+				}
+				bodies = append(bodies, body)
+			}
+		}
+	} else {
+		var event store.SecurityEventInput
+		event, err = projectEvent(inputFormat, raw)
+		if err == nil {
+			var body []byte
+			body, err = json.Marshal(event)
+			bodies = append(bodies, body)
+		}
 	}
-	body, err := json.Marshal(event)
 	if err != nil {
-		stop("cannot encode event metadata")
+		stop("unsupported or incomplete source metadata")
 	}
+	if *projectOnly {
+		for _, body := range bodies {
+			if _, err := fmt.Fprintln(os.Stdout, string(body)); err != nil {
+				stop("could not write projected findings")
+			}
+		}
+		return
+	}
+	if len(bodies) == 0 {
+		fmt.Println("report contains no positive findings")
+		return
+	}
+	u.Path = "/api/v1/operations/security-events"
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	u.Path = "/api/v1/operations/security-events"
+	for _, body := range bodies {
+		if err := deliverSecurityEvent(&client, u.String(), token, body); err != nil {
+			stop(err.Error())
+		}
+	}
+	fmt.Println("event metadata accepted")
+}
+
+func deliverSecurityEvent(client *http.Client, endpoint, token string, body []byte) error {
 	for attempt := 0; attempt < 3; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		r, _ := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+		r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			cancel()
+			return errors.New("integration endpoint is invalid")
+		}
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Content-Type", "application/json")
 		response, err := client.Do(r)
@@ -77,17 +146,16 @@ func main() {
 		}
 		cancel()
 		if status >= 200 && status < 300 {
-			fmt.Println("event metadata accepted")
-			return
+			return nil
 		}
 		if status >= 400 && status < 500 && status != 429 {
-			stop("event source or metadata was rejected")
+			return errors.New("integration source or metadata was rejected")
 		}
 		if attempt < 2 {
 			time.Sleep(time.Duration(200*(1<<attempt)) * time.Millisecond)
 		}
 	}
-	stop("event delivery failed; retain the original source alert for idempotent replay")
+	return errors.New("event delivery failed; retain the original source alert for idempotent replay")
 }
 func stop(message string) { fmt.Fprintln(os.Stderr, message); os.Exit(1) }
 

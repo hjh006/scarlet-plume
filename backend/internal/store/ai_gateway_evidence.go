@@ -17,6 +17,19 @@ func validGatewayRuntimeEvidence(a aisecurity.AuditRecord) bool {
 	if a.Execution.CacheHit && (a.Stage != "completed" || a.Decision.Outcome != "allow" || a.Decision.Kind != "model" || a.Execution.Attempted || a.Execution.Outcome != "not_attempted" || a.Execution.HTTPStatus != 0 || a.CacheEvidence == nil || !a.CacheEvidence.CacheHit) {
 		return false
 	}
+	if usage := a.ProviderUsage; usage != nil {
+		if a.Stage != "completed" || a.Decision.Kind != "model" || !a.Execution.Attempted || a.Execution.CacheHit ||
+			a.Execution.HTTPStatus < 200 || a.Execution.HTTPStatus >= 300 ||
+			a.Execution.Outcome != "succeeded" && a.Execution.Outcome != "blocked_output" ||
+			usage.Source != aisecurity.GatewayUsageDirect && usage.Source != aisecurity.GatewayUsageFixedBifrost ||
+			usage.InputTokens < 0 || usage.InputTokens > 1_000_000_000 ||
+			usage.OutputTokens < 0 || usage.OutputTokens > 1_000_000_000 ||
+			usage.TotalTokens < 0 || usage.TotalTokens > 1_000_000_000 ||
+			usage.TotalTokens != usage.InputTokens+usage.OutputTokens ||
+			usage.ResponseIDHash != "" && !gatewayHash.MatchString(usage.ResponseIDHash) {
+			return false
+		}
+	}
 	if a.CacheEvidence != nil {
 		c := a.CacheEvidence
 		if c.InputBytes < 1 || c.InputBytes > 16_777_216 || c.OutputBytes < 1 || c.OutputBytes > 1_048_576 {

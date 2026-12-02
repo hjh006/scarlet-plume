@@ -213,4 +213,9 @@ func TestHTTPSourceActualInjectionAndRevocationSuppressProviderOutput(t *testing
 	if response.Code != 403 || strings.Contains(response.Body.String(), "must remain private") || hits.Load() != 1 {
 		t.Fatal("source revocation did not suppress actual result", response.Code, response.Body.String())
 	}
+	r.RequestID = "fresh-after-source-revocation"
+	response = callRuntime(t, handler, aliceToken, wire(r))
+	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "document_source_access_denied") || hits.Load() != 1 {
+		t.Fatal("source revocation did not report an explicit access denial", response.Code, response.Body.String())
+	}
 }

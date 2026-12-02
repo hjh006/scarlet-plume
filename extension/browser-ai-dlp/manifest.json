@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "赤翎 · 受管浏览器 AI 数据保护",
+  "version": "0.1.0",
+  "description": "在指定受管 AI 页面上，在设备本地检查文本与受支持的附件。",
+  "content_scripts": [
+    {
+      "matches": ["http://127.0.0.1/managed-chat*"],
+      "js": ["policy.js", "inspection.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
+}

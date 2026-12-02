@@ -301,7 +301,8 @@ func (s *Store) SettleGateway(ctx context.Context, in GatewaySettlement) error {
 		var window time.Time
 		var authorized []byte
 		var saved gatewayReservationEvidence
-		if e := tx.QueryRow(ctx, `SELECT reserved_micros,reserved_tokens,state,settlement_hash,window_start,authorized FROM plume.ai_gateway_reservations WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, ws, in.ReservationID).Scan(&reserved, &tokens, &state, &prior, &window, &authorized); e != nil {
+		var priorUsage *aisecurity.GatewayProviderUsage
+		if e := tx.QueryRow(ctx, `SELECT reserved_micros,reserved_tokens,state,settlement_hash,window_start,authorized,provider_usage FROM plume.ai_gateway_reservations WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, ws, in.ReservationID).Scan(&reserved, &tokens, &state, &prior, &window, &authorized, &priorUsage); e != nil {
 			return e
 		}
 		if e := json.Unmarshal(authorized, &saved); e != nil {
@@ -313,6 +314,14 @@ func (s *Store) SettleGateway(ctx context.Context, in GatewaySettlement) error {
 		}
 		if admission.RequestDigest != in.RequestDigest || admission.RequestID != audit.RequestID || admission.CatalogDigest != audit.Decision.CatalogDigest || admission.ApplicationID != audit.Decision.ApplicationID || admission.PrincipalID != audit.Decision.PrincipalID || admission.Kind != audit.Decision.Kind {
 			return ErrForbidden
+		}
+		if usage := audit.ProviderUsage; usage != nil {
+			if admission.ResponseFormat != "openai_chat" || admission.ProviderID == "" {
+				return ErrForbidden
+			}
+			if priorUsage != nil && *priorUsage != *usage {
+				return ErrConflict
+			}
 		}
 		if admission.TaskID != audit.Decision.TaskID || admission.LeaseChainDigest != audit.Decision.LeaseChainDigest || admission.LeaseProtocolVersion != audit.Decision.LeaseProtocolVersion {
 			return ErrForbidden
@@ -364,7 +373,7 @@ func (s *Store) SettleGateway(ctx context.Context, in GatewaySettlement) error {
 		if _, e = tx.Exec(ctx, `INSERT INTO plume.ai_gateway_runtime_events(workspace_id,event_id,reservation_id,event_hash) VALUES($1,$2,$3,$4)`, ws, audit.EventID, in.ReservationID, digest); e != nil {
 			return storeError(e)
 		}
-		if _, e = tx.Exec(ctx, `UPDATE plume.ai_gateway_reservations SET last_audit=$3 WHERE workspace_id=$1 AND id=$2`, ws, in.ReservationID, raw); e != nil {
+		if _, e = tx.Exec(ctx, `UPDATE plume.ai_gateway_reservations SET last_audit=$3,provider_usage=COALESCE(provider_usage,$4::jsonb) WHERE workspace_id=$1 AND id=$2`, ws, in.ReservationID, raw, audit.ProviderUsage); e != nil {
 			return e
 		}
 		if admission.Kind == "model" && audit.Execution.Attempted && (audit.Execution.Outcome == "succeeded" || audit.Execution.Outcome == "failed" && slices.Contains([]int{429, 502, 503, 504}, audit.Execution.HTTPStatus)) {

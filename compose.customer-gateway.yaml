@@ -93,7 +93,7 @@ services:
       - --whisper-model-sha256
       - 921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f
       - --languages
-      - eng
+      - ${SCARLET_MEDIA_OCR_LANGUAGES:-eng}
     healthcheck:
       test: [CMD, /usr/local/bin/scarlet-media-inspector, --check-url, 'https://media-inspector:8912/v1/inspect', --scanner-ca-file, /certs/ca.crt]
       interval: 60s

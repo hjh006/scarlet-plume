@@ -1,8 +1,8 @@
 # 私网媒体检测服务
 
-`docker/media/Dockerfile` 构建独立的 `scarlet-media-inspector`，不改变默认网关部署。镜像包含 Tesseract 英文 OCR 与 whisper.cpp ASR。whisper.cpp 固定为 [v1.9.5 源码提交](https://github.com/ggml-org/whisper.cpp/tree/d1be6fde11ac6e0407606b4e42fe72d34add8037)，构建时核对提交 SHA；[官方构建定义](https://github.com/ggml-org/whisper.cpp/blob/d1be6fde11ac6e0407606b4e42fe72d34add8037/examples/cli/CMakeLists.txt)提供 `whisper-cli`。CPU 构建关闭本机专用指令集、OpenMP、模型下载和额外服务。
+`docker/media/Dockerfile` 构建独立的 `scarlet-media-inspector`，不改变默认网关部署。镜像包含 Tesseract 简体中文、英文 OCR 与 whisper.cpp ASR。whisper.cpp 固定为 [v1.9.5 源码提交](https://github.com/ggml-org/whisper.cpp/tree/d1be6fde11ac6e0407606b4e42fe72d34add8037)，构建时核对提交 SHA；[官方构建定义](https://github.com/ggml-org/whisper.cpp/blob/d1be6fde11ac6e0407606b4e42fe72d34add8037/examples/cli/CMakeLists.txt)提供 `whisper-cli`。CPU 构建关闭本机专用指令集、OpenMP、模型下载和额外服务。
 
-镜像不下载或内嵌语音模型。部署人员需取得已批准的模型，核验来源、许可与 SHA-256，再将文件以只读方式挂载为 `/models/ggml-model.bin`。启动时和每次 ASR 调用前均核对模型摘要；模型缺失、摘要不符、命令失败或超时均拒绝。Tesseract 此镜像仅安装 `eng`，其他语言需要单独增加已批准的语言包并验收。
+镜像不下载或内嵌语音模型。部署人员需取得已批准的模型，核验来源、许可与 SHA-256，再将文件以只读方式挂载为 `/models/ggml-model.bin`。启动时和每次 ASR 调用前均核对模型摘要；模型缺失、摘要不符、命令失败或超时均拒绝。镜像安装 `eng` 与 `chi_sim`。深度演示沿用英文默认值。中文为主时，在对应测试或部署环境设置 `SCARLET_MEDIA_OCR_LANGUAGES=chi_sim+eng`，并用中文样本单独验收识别质量、置信度和误报。
 
 ## 范围与数据路径
 

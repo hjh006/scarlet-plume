@@ -11,6 +11,9 @@ import (
 func (s *server) aiSecurityRoutes(mux *http.ServeMux) {
 	const base = "/api/v1/workspaces/{slug}/ai-security"
 	mux.HandleFunc("GET "+base, s.workspace(false, s.getAISecurity))
+	mux.HandleFunc("GET "+base+"/inventory/agents", s.workspace(false, s.getAIAgentInventory))
+	mux.HandleFunc("POST "+base+"/inventory/agents/import", s.workspace(true, s.importAIAgentInventory))
+	s.aiAgentKubernetesRoutes(mux, base+"/inventory/agents")
 	mux.HandleFunc("PUT "+base+"/configuration", s.workspace(true, s.putAISecurity))
 	mux.HandleFunc("POST "+base+"/evaluate", s.workspace(true, s.evaluateAISecurity))
 	mux.HandleFunc("POST "+base+"/evaluations", s.workspace(true, s.runAISecurityEvaluations))
@@ -22,6 +25,29 @@ func (s *server) aiSecurityRoutes(mux *http.ServeMux) {
 	s.aiSecurityRegressionRoutes(mux)
 	s.aiSecurityHistoryRoutes(mux)
 }
+func (s *server) getAIAgentInventory(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
+	q := r.URL.Query()
+	result, err := s.store.AIAgentInventory(r.Context(), ws.ID, u.ID, q.Get("applicationId"), q.Get("principalId"))
+	if err != nil {
+		operationsFailure(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, http.StatusOK, result)
+}
+
+func (s *server) importAIAgentInventory(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
+	var input store.AIAgentInventoryManifest
+	if !readJSONLimit(w, r, &input, 64<<10) {
+		return
+	}
+	if err := s.store.ImportAIAgentInventory(r.Context(), ws.ID, u.ID, input); err != nil {
+		operationsFailure(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *server) getAISecurity(w http.ResponseWriter, r *http.Request, u store.User, ws store.Workspace) {
 	v, e := s.store.AISecurityBundle(r.Context(), ws.ID, u.ID)
 	if e != nil {

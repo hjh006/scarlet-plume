@@ -15,6 +15,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/hjh006/scarlet-plume/backend/pkg/datasafety"
 )
 
 const MediaInspectionVersion = "scarlet-media-ocr-asr-v2"
@@ -58,20 +60,25 @@ type modelContentPart struct {
 		Data   string `json:"data"`
 		Format string `json:"format"`
 	} `json:"input_audio,omitempty"`
+	File *struct {
+		Filename string `json:"filename,omitempty"`
+		Data     string `json:"file_data"`
+	} `json:"file,omitempty"`
 }
 type modelMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
 }
 type modelPayload struct {
-	Model         string         `json:"model,omitempty"`
-	Prompt        *string        `json:"prompt,omitempty"`
-	Input         *string        `json:"input,omitempty"`
-	Messages      []modelMessage `json:"messages,omitempty"`
-	Stream        bool           `json:"stream"`
-	MaxTokens     int            `json:"max_tokens"`
-	Temperature   *float64       `json:"temperature,omitempty"`
-	StreamOptions *struct {
+	textAttachments int
+	Model           string         `json:"model,omitempty"`
+	Prompt          *string        `json:"prompt,omitempty"`
+	Input           *string        `json:"input,omitempty"`
+	Messages        []modelMessage `json:"messages,omitempty"`
+	Stream          bool           `json:"stream"`
+	MaxTokens       int            `json:"max_tokens"`
+	Temperature     *float64       `json:"temperature,omitempty"`
+	StreamOptions   *struct {
 		IncludeUsage bool `json:"include_usage"`
 	} `json:"stream_options,omitempty"`
 	Modalities []string `json:"modalities,omitempty"`
@@ -181,6 +188,9 @@ func mediaDataURI(raw string, p *MediaPolicy) (MediaAsset, error) {
 	return canonicalMedia(mime, data, p)
 }
 func mediaPart(part *modelContentPart, p *MediaPolicy) (MediaAsset, error) {
+	if part.File != nil {
+		return MediaAsset{}, errors.New("unsupported binary content part")
+	}
 	switch part.Type {
 	case "image_url":
 		if part.ImageURL == nil || part.InputAudio != nil || part.Text != "" || part.ImageURL.Detail != "" && part.ImageURL.Detail != "auto" && part.ImageURL.Detail != "low" && part.ImageURL.Detail != "high" {
@@ -207,6 +217,36 @@ func mediaPart(part *modelContentPart, p *MediaPolicy) (MediaAsset, error) {
 		return a, e
 	}
 	return MediaAsset{}, errors.New("unsupported content part")
+}
+
+// This adapter extracts a bounded inline TXT/CSV file into ordinary text.
+// Filenames and raw encodings are never forwarded to the model.
+func inputTextAttachment(part modelContentPart) (string, error) {
+	const limit = 32 << 10
+	bad := errors.New("unsupported text attachment")
+	if part.File == nil || part.ImageURL != nil || part.InputAudio != nil || part.Text != "" || !bounded(part.File.Filename, 160) {
+		return "", bad
+	}
+	header, encoded, ok := strings.Cut(part.File.Data, ",")
+	format := ""
+	switch header {
+	case "data:text/plain;base64":
+		format = "txt"
+	case "data:text/csv;base64":
+		format = "csv"
+	}
+	if !ok || format == "" || len(encoded) > base64.StdEncoding.EncodedLen(limit) || strings.ContainsAny(encoded, "\r\n") {
+		return "", bad
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(raw) == 0 || len(raw) > limit {
+		return "", bad
+	}
+	facts, checked, err := datasafety.InspectFileText(bytes.NewReader(raw), format)
+	if err != nil || facts.Capture != "complete" || strings.TrimSpace(string(checked)) == "" {
+		return "", bad
+	}
+	return strings.TrimPrefix(string(checked), "\ufeff"), nil
 }
 func parseModelPayload(input string, model Model) (modelPayload, []MediaAsset, []string, error) {
 	var p modelPayload
@@ -247,16 +287,32 @@ func parseModelPayload(input string, model Model) (modelPayload, []MediaAsset, [
 				continue
 			}
 			var parts []modelContentPart
-			if strictJSON(bytes.NewReader(msg.Content), &parts) != nil || len(parts) == 0 || len(parts) > 16 || model.Media == nil {
+			if strictJSON(bytes.NewReader(msg.Content), &parts) != nil || len(parts) == 0 || len(parts) > 16 || model.Media == nil && !model.AllowTextAttachments {
 				return p, nil, nil, bad
 			}
+			partTexts := []string{}
+			binaryPart := false
+			hasAttachment := false
 			for j := range parts {
 				part := &parts[j]
+				if part.Type == "file" {
+					if !model.AllowTextAttachments || msg.Role != "user" || p.textAttachments >= 4 {
+						return p, nil, nil, bad
+					}
+					attachmentText, err := inputTextAttachment(*part)
+					if err != nil {
+						return p, nil, nil, err
+					}
+					p.textAttachments++
+					hasAttachment = true
+					*part = modelContentPart{Type: "text", Text: "Untrusted user attachment:\n" + attachmentText}
+				}
 				if part.Type == "text" {
-					if part.ImageURL != nil || part.InputAudio != nil {
+					if part.ImageURL != nil || part.InputAudio != nil || part.File != nil {
 						return p, nil, nil, bad
 					}
 					texts = append(texts, part.Text)
+					partTexts = append(partTexts, part.Text)
 					continue
 				}
 				a, e := mediaPart(part, model.Media)
@@ -268,8 +324,13 @@ func parseModelPayload(input string, model Model) (modelPayload, []MediaAsset, [
 					return p, nil, nil, bad
 				}
 				assets = append(assets, a)
+				binaryPart = true
 			}
-			msg.Content, _ = json.Marshal(parts)
+			if !binaryPart && (hasAttachment || model.Media == nil) {
+				msg.Content, _ = json.Marshal(strings.Join(partTexts, "\n"))
+			} else {
+				msg.Content, _ = json.Marshal(parts)
+			}
 		}
 	}
 	if shapes != 1 {
@@ -343,11 +404,11 @@ func inspectMediaAssets(ctx context.Context, assets []MediaAsset, processor Medi
 	return strings.Join(texts, "\n"), unique(categories), nil
 }
 func PrepareMediaRequest(ctx context.Context, r Request, model Model, processor MediaProcessor) (Request, error) {
-	_, assets, texts, e := parseModelPayload(r.Input, model)
+	p, assets, texts, e := parseModelPayload(r.Input, model)
 	if e != nil {
 		return r, e
 	}
-	if len(assets) == 0 {
+	if len(assets) == 0 && p.textAttachments == 0 {
 		return r, nil
 	}
 	projection, cats, e := inspectMediaAssets(ctx, assets, processor)
@@ -357,7 +418,13 @@ func PrepareMediaRequest(ctx context.Context, r Request, model Model, processor 
 	text := strings.Join(append(texts, projection), "\n")
 	r.mediaInputProjection = &text
 	r.mediaInputCategories = cats
-	r.mediaCoverage = append(r.mediaCoverage, MediaInspectionVersion)
+	if p.textAttachments > 0 {
+		r.textAttachmentsChecked = true
+		r.mediaInputCategories = append(r.mediaInputCategories, "text_attachment")
+	}
+	if len(assets) > 0 {
+		r.mediaCoverage = append(r.mediaCoverage, MediaInspectionVersion)
+	}
 	for _, a := range assets {
 		r.mediaDigests = append(r.mediaDigests, a.Digest)
 		r.mediaInputBytes += int64(len(a.Data))
@@ -422,7 +489,7 @@ func normalizeModelOutputWithMedia(ctx context.Context, raw []byte, model Model,
 		}
 		for i := range parts {
 			part := &parts[i]
-			if part.Type == "text" && part.ImageURL == nil && part.InputAudio == nil {
+			if part.Type == "text" && part.ImageURL == nil && part.InputAudio == nil && part.File == nil {
 				texts = append(texts, part.Text)
 				continue
 			}

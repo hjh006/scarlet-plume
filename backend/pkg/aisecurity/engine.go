@@ -88,7 +88,8 @@ func ValidateConfig(c Config) error {
 	}
 	apps, principals, docs, models, tools := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, a := range c.Applications {
-		if !addID(apps, a.ID) || !bounded(a.Name, 160) || !ids(a.PrincipalIDs) || !ids(a.DocumentIDs) || !ids(a.ModelIDs) || !ids(a.ToolIDs) || !metadata(a.Version, a.SourceRef, a.IntegrityDigest) {
+		if !addID(apps, a.ID) || !bounded(a.Name, 160) || !ids(a.PrincipalIDs) || !ids(a.DocumentIDs) || !ids(a.ModelIDs) || !ids(a.ToolIDs) || !metadata(a.Version, a.SourceRef, a.IntegrityDigest) ||
+			!slices.Contains([]string{"", "observe", "block", "observe_v2", "block_v2"}, a.ContextProtection) {
 			return ErrConfig
 		}
 	}
@@ -109,10 +110,11 @@ func ValidateConfig(c Config) error {
 		}
 	}
 	for _, m := range c.Models {
-		if !validateMediaPolicy(m.Media) || !validateDataHandling(m.Handling) {
+		if !validateMediaPolicy(m.Media) || !validateDataHandling(m.Handling) || !validateModelRedaction(m) {
 			return ErrConfig
 		}
-		if m.ResponseFormat != "" && m.ResponseFormat != "json" && m.ResponseFormat != "openai_chat" {
+		if m.ResponseFormat != "" && m.ResponseFormat != "json" && m.ResponseFormat != "openai_chat" ||
+			m.AllowTextAttachments && m.ResponseFormat != "openai_chat" {
 			return ErrConfig
 		}
 		if !addID(models, m.ID) || !bounded(m.Name, 160) || !bounded(m.Provider, 80) || !bounded(m.UpstreamModel, 160) || !validID(m.EndpointRef) || !validID(m.Region) || !ids(m.AllowedApplicationIDs) || !categories(m.AllowedInputCategories) || !categories(m.AllowedOutputCategories) || !metadata(m.Version, m.SourceRef, m.IntegrityDigest) {
@@ -183,6 +185,9 @@ func ValidateConfig(c Config) error {
 			return ErrConfig
 		}
 	}
+	if !validArtifactProvenance(c.Policy.ArtifactProvenance, apps, models, tools, c.Tools) {
+		return ErrConfig
+	}
 	seen := map[string]bool{}
 	for _, a := range c.Approvals {
 		if !addID(seen, a.ID) || !digest.MatchString(a.RequestDigest) || !digest.MatchString(a.CatalogDigest) || !apps[a.ApplicationID] || !principals[a.PrincipalID] || !tools[a.ToolID] || !validID(a.ApprovedBy) || a.ApprovedBy == a.PrincipalID || !validID(a.Action) || a.Target == "" || !bounded(a.Target, 256) || a.ExpiresAt.IsZero() {
@@ -235,39 +240,11 @@ func inspect(text string, limit int, patterns []string, profiles ...*InspectionP
 	if err != nil || facts.Capture != "complete" {
 		return nil, "content_inspection_incomplete"
 	}
-	// InspectJSON already bounds token/depth/byte budgets. Match decoded scalar
-	// strings as well as wire bytes, so JSON Unicode escapes do not bypass a rule.
-	stringsToCheck := []string{text}
-	if json.Valid([]byte(text)) {
-		var value any
-		if json.Unmarshal([]byte(text), &value) == nil {
-			var walk func(any)
-			walk = func(v any) {
-				switch x := v.(type) {
-				case string:
-					stringsToCheck = append(stringsToCheck, x)
-				case []any:
-					for _, y := range x {
-						walk(y)
-					}
-				case map[string]any:
-					for k, y := range x {
-						stringsToCheck = append(stringsToCheck, k)
-						if value, ok := y.(string); ok && len(profiles) > 0 && profiles[0] != nil {
-							// Retain decoded key/value context for structured credentials.
-							stringsToCheck = append(stringsToCheck, k+": "+value)
-						}
-						walk(y)
-					}
-				}
-			}
-			walk(value)
-		}
-	}
 	var profile *InspectionPolicy
 	if len(profiles) > 0 {
 		profile = profiles[0]
 	}
+	stringsToCheck := inspectionStrings(text, profile != nil)
 	additional, code := inspectAdditional(stringsToCheck, profile)
 	if code != "" {
 		return nil, code
@@ -285,6 +262,38 @@ func inspect(text string, limit int, patterns []string, profiles ...*InspectionP
 		}
 	}
 	return facts.Categories, ""
+}
+
+// Callers validate the content budget before walking decoded scalar values.
+func inspectionStrings(text string, includeKeyValue bool) []string {
+	stringsToCheck := []string{text}
+	if json.Valid([]byte(text)) {
+		var value any
+		if json.Unmarshal([]byte(text), &value) == nil {
+			var walk func(any)
+			walk = func(v any) {
+				switch x := v.(type) {
+				case string:
+					stringsToCheck = append(stringsToCheck, x)
+				case []any:
+					for _, y := range x {
+						walk(y)
+					}
+				case map[string]any:
+					for k, y := range x {
+						stringsToCheck = append(stringsToCheck, k)
+						if value, ok := y.(string); ok && includeKeyValue {
+							// Retain decoded key/value context for structured credentials.
+							stringsToCheck = append(stringsToCheck, k+": "+value)
+						}
+						walk(y)
+					}
+				}
+			}
+			walk(value)
+		}
+	}
+	return stringsToCheck
 }
 func unique(v []string) []string { slices.Sort(v); return slices.Compact(v) }
 
@@ -426,10 +435,22 @@ func Evaluate(c Config, r Request, now time.Time) Decision {
 	if code != "" {
 		return deny("input_" + code)
 	}
+	if !inspectContext(&d, app.ContextProtection, "request", inputText) {
+		return deny("context_instruction_input_denied")
+	}
+	if r.redactedModelInput != "" {
+		d.Coverage = append(d.Coverage, "model_input_text_redacted_v1")
+	}
+	if r.textAttachmentsChecked {
+		d.Coverage = append(d.Coverage, "text_attachment_input_checked_v1")
+	}
 	if r.sourceInputProjection != nil {
 		sourceCategories, sourceCode := inspect(*r.sourceInputProjection, c.Policy.MaxInputBytes, c.Policy.BlockedInputPatterns, c.Policy.Inspection)
 		if sourceCode != "" {
 			return deny("source_input_" + sourceCode)
+		}
+		if !inspectContext(&d, app.ContextProtection, "document", *r.sourceInputProjection) {
+			return deny("context_instruction_document_denied")
 		}
 		input = unique(append(input, sourceCategories...))
 	}
@@ -438,6 +459,13 @@ func Evaluate(c Config, r Request, now time.Time) Decision {
 	output = unique(append(output, r.mediaOutputCategories...))
 	if code != "" {
 		return deny("output_" + code)
+	}
+	outputSource := "model_output"
+	if r.Kind == "rag" {
+		outputSource = "document"
+	}
+	if !inspectContext(&d, app.ContextProtection, outputSource, outputText) {
+		return deny("context_instruction_" + outputSource + "_denied")
 	}
 	d.Categories = unique(append(append([]string{}, input...), output...))
 	if !allowedCategories(input, c.Policy.AllowedInputCategories, nil, false) {
@@ -474,7 +502,7 @@ func Evaluate(c Config, r Request, now time.Time) Decision {
 			if _, err := modelRequestBody(r.Input, *model); err != nil {
 				return deny("model_payload_target_or_protocol_invalid")
 			}
-			if _, assets, _, err := parseModelPayload(r.Input, *model); err != nil || len(assets) > 0 && r.mediaInputProjection == nil {
+			if payload, assets, _, err := parseModelPayload(r.Input, *model); err != nil || len(assets) > 0 && r.mediaInputProjection == nil || payload.textAttachments > 0 && !r.textAttachmentsChecked {
 				return deny("media_input_inspection_required")
 			}
 		}
@@ -570,6 +598,12 @@ func Evaluate(c Config, r Request, now time.Time) Decision {
 			if _, ok := r.Arguments[key]; !ok {
 				return deny("tool_argument_missing")
 			}
+		}
+		if statement, required := requiredMCPArtifact(c.Policy.ArtifactProvenance, *tool); required {
+			if statement.Digest == "" {
+				return deny("mcp_artifact_untrusted_or_changed")
+			}
+			d.Coverage = append(d.Coverage, "mcp_artifact_signature_and_catalog_verified")
 		}
 		if tool.HighImpact {
 			d.RequiresApproval = true

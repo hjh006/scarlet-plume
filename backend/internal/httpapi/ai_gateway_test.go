@@ -89,6 +89,21 @@ func TestGatewayManagementAndMachineHTTP(t *testing.T) {
 	}
 	identityHTTPRequest(t, f.handler, "GET", base+"/audit?after=-1", "", f.cookie, "", 400)
 	identityHTTPRequest(t, f.handler, "GET", base+"/reservations?limit=100", "", f.cookie, "", 200)
+	finops := base + "/finops"
+	invoice := finops + "/" + auth.ReservationID + "/invoice"
+	invoiceBody := `{"statementRef":"invoice-42","lineRef":"7","currency":"CNY","amountMicros":8}`
+	identityHTTPRequest(t, f.handler, "GET", finops, "", f.viewerCookie, "", 403)
+	identityHTTPRequest(t, f.handler, "PUT", invoice, invoiceBody, f.viewerCookie, "", 403)
+	identityHTTPRequest(t, f.handler, "PUT", invoice, invoiceBody, f.cookie, "", 200)
+	identityHTTPRequest(t, f.handler, "PUT", invoice, invoiceBody, f.cookie, "", 200)
+	identityHTTPRequest(t, f.handler, "PUT", invoice, strings.Replace(invoiceBody, ":8", ":9", 1), f.cookie, "", 409)
+	finopsReply := identityHTTPRequest(t, f.handler, "GET", finops+"?requestId="+in.RequestID, "", f.cookie, "", 200)
+	var costs store.GatewayFinOpsPage
+	if e := json.Unmarshal(finopsReply.Body.Bytes(), &costs); e != nil || len(costs.Items) != 1 ||
+		costs.Items[0].ProviderUsage != nil || costs.Items[0].Invoice == nil || costs.Items[0].Invoice.Currency != "CNY" ||
+		costs.Items[0].Reconciliation != "currency_not_comparable" || finopsReply.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected scoped FinOps response %+v %v", costs, e)
+	}
 	machineExport := machine + "/audit/export?workspaceSlug=" + f.ws.Slug + "&limit=2"
 	identityHTTPRequest(t, f.handler, "GET", machineExport, "", f.cookie, "", 401)
 	exportedPage := identityHTTPRequest(t, f.handler, "GET", machineExport, "", nil, controlToken, 200)

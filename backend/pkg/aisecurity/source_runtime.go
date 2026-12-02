@@ -35,6 +35,9 @@ func (h *runtimeHandler) sourceSnapshot(ctx context.Context, r Request, c Config
 	}
 	local, e := h.documents(ctx, r, ids)
 	if e != nil {
+		if errors.Is(e, errDocumentSourceDenied) {
+			return nil, nil, errDocumentSourceDenied
+		}
 		return nil, nil, errors.New("document_source_unavailable")
 	}
 	metadata := map[string]Document{}
@@ -123,6 +126,20 @@ func sourceACLCurrent(c Config, r Request, ids []string, now time.Time) bool {
 }
 
 func (h *runtimeHandler) prepareSources(ctx context.Context, r Request, c Config) (Request, error) {
+	var model Model
+	if r.Kind == "model" {
+		for _, current := range c.Models {
+			if current.ID == r.ModelID {
+				model = current
+				break
+			}
+		}
+		var err error
+		r.redactedModelInput, err = maskedModelInput(r.Input, model)
+		if err != nil {
+			return r, errors.New("model_input_text_redaction_failed")
+		}
+	}
 	ids := append([]string{}, r.DocumentIDs...)
 	if r.taskContext != nil {
 		ids = append(ids, r.taskContext.SourceDocumentIDs...)
@@ -152,13 +169,7 @@ func (h *runtimeHandler) prepareSources(ctx context.Context, r Request, c Config
 	if r.Kind != "model" || len(r.DocumentIDs) == 0 {
 		return r, nil
 	}
-	var m Model
-	for _, v := range c.Models {
-		if v.ID == r.ModelID {
-			m = v
-		}
-	}
-	p, _, _, e := parseModelPayload(r.Input, m)
+	p, _, _, e := parseModelPayload(sourceInput(r), model)
 	if e != nil {
 		return r, e
 	}
@@ -256,6 +267,9 @@ func sourceDigestList(r Request) []string {
 func sourceInput(r Request) string {
 	if r.sourceModelInput != "" {
 		return r.sourceModelInput
+	}
+	if r.redactedModelInput != "" {
+		return r.redactedModelInput
 	}
 	return r.Input
 }

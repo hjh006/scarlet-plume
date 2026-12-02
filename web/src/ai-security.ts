@@ -16,6 +16,7 @@ export const aiSections:AIEditorSection[] = [
     {key:'id',label:'应用标识',required:true},{key:'name',label:'应用名称',required:true},{key:'enabled',label:'启用应用',type:'checkbox'},
     {key:'principalIds',label:'允许主体标识',type:'list',reference:'principals'},{key:'documentIds',label:'允许资料标识',type:'list',reference:'documents'},{key:'modelIds',label:'允许模型目标标识',type:'list',reference:'models'},{key:'toolIds',label:'允许工具标识',type:'list',reference:'tools'},
     {key:'requireTask',label:'执行必须绑定有效任务',type:'checkbox',optional:true,help:'启用后，模型、资料和工具执行都需要与可信任务范围绑定；任务选择符不是调用凭证。网关应用的任务要求也会独立核对。'},
+    {key:'contextProtection',label:'上下文指令防护',type:'select',optional:true,options:[{value:'',label:'关闭'},{value:'observe',label:'v1 观察'},{value:'block',label:'v1 拦截'},{value:'observe_v2',label:'v2 观察'},{value:'block_v2',label:'v2 拦截'}],help:'v2 额外识别冒充系统角色和索取受保护提示词的明确表达。上线前用实际执行回执核对误报。'},
   ]},
   {key:'principals',label:'调用主体',description:'用户或工作负载通过客户侧凭证映射到主体。请求自报身份不会取代可信绑定。',fields:[
     {key:'id',label:'主体标识',required:true},{key:'name',label:'显示名称',required:true},{key:'enabled',label:'启用主体',type:'checkbox'},{key:'applicationIds',label:'允许使用的应用标识',type:'list',reference:'applications'},
@@ -31,6 +32,8 @@ export const aiSections:AIEditorSection[] = [
   {key:'models',label:'模型目标',description:'端点引用绑定客户侧独立维护的固定 HTTPS 目标，正文中不能自选上游。地域及供应商信息需有确认依据。',fields:[
     {key:'id',label:'模型目标标识',required:true},{key:'name',label:'显示名称',required:true},{key:'provider',label:'模型供应商',required:true},{key:'upstreamModel',label:'受信任上游模型／部署标识',maxLength:160,help:'留空时采用逻辑模型标识。客户侧将此值注入固定上游，输入 JSON 的 model 选择必须一致。'},{key:'endpointRef',label:'固定端点引用',required:true},{key:'region',label:'声明处理地域',required:true},{key:'allowedApplicationIds',label:'允许调用的应用标识',type:'list',reference:'applications'},{key:'allowedInputCategories',label:'此模型允许输入的数据类别',type:'list',help:'同时满足共同策略和本模型类别。当前输入类别会保守约束输出，两处均需明确允许。'},{key:'allowedOutputCategories',label:'此模型允许输出的数据类别',type:'list'},{key:'enabled',label:'启用模型目标',type:'checkbox'},
     {key:'responseFormat',label:'上游响应校验格式（可选）',type:'select',optional:true,options:[{value:'',label:'默认 JSON'},{value:'json',label:'JSON（显式）'},{value:'openai_chat',label:'严格 OpenAI Chat 文本响应'}],help:'严格格式核对实际响应模型与固定映射，拒绝工具调用并规范化后检查输出。流式请求采用 strict_hold 完整检测后回放；媒体范围由下方明确配置及实际扫描能力决定，不代表任意供应商协议均可用。'},
+    {key:'redactTextCategories',label:'模型文本脱敏类别',type:'list',optional:true,help:'严格 OpenAI Chat 模型可填写 email、phone、national_id、financial_account。原文仍须通过原有策略。脱敏用于模型请求文本和返回文本。'},
+    {key:'allowTextAttachments',label:'允许受检 TXT 和 CSV 附件',type:'checkbox',optional:true,help:'严格 OpenAI Chat 模型可采用内联 UTF-8 文本。每个文件最多 32 KiB，列入 text_attachment 类别后才能外发。'},
     {key:'media',label:'多模态输入与检测配置（可选）',type:'media',optional:true,help:'仅支持 PNG、JPEG 的实际 OCR，以及 PCM16 单声道 16 kHz、最长 30 秒 WAV 的实际 ASR。输入强制标记 image 或 audio，未识别出文本时增加 unclassified_media；共同策略与模型输入类别必须分别明确允许。检测失败或扫描器未就绪时拒绝，配置不等于检测已生效。'},
     {key:'handling',label:'目的端留存与训练约定（可选）',type:'json',optional:true,help:'示例：{"retentionHours":0,"trainingUse":"prohibited","evidenceRef":"contract-v1","authorizationExpiresAt":"2026-11-30T23:59:59+08:00"}。这是经批准且有期限的供应商处理声明，不独立证明远端实际行为。留空移除此扩展。'},
   ]},
@@ -54,6 +57,7 @@ export const aiSections:AIEditorSection[] = [
     {key:'requirePinnedSourceContent',label:'资料必须固定实际正文摘要',type:'checkbox',optional:true,help:'启用后要求资料具备受信任正文摘要，实际检索时核对正文、来源版本与 ACL。仅登记文档 ID 不证明正文来源。'},
     {key:'requireDataHandling',label:'外发必须具备有效处理约定',type:'checkbox',optional:true,help:'启用后，模型或工具接收数据前核对留存、训练用途、证据引用与有效期；声明不会替代真实目的端行为验收。'},
     {key:'inspection',label:'有版本的数据分类检测（可选）',type:'json',optional:true,help:'仅在已采用的引擎版本支持后发布。结构为 {"version":"scarlet-detectors-v1","builtinPacks":["credential-v1","cn-business-v1"],"rules":[{"id":"rule-id","version":"v1","category":"category-id","pattern":"Go RE2 正则"}]}。检测类别仍须由共同策略和模型分别明确允许；规则匹配不等于通用提示注入防护。留空移除此扩展。'},
+    {key:'artifactProvenance',label:'模型、MCP 与 Skills 制品签名（可选）',type:'json',optional:true,help:'登记可信 publishers 和 Ed25519 statements。requiredMcpToolIds 对指定 MCP 工具启用制品准入，需要绑定制品和动作定义的 v2 签名，以及受管执行端的版本和摘要回执。'},
     {key:'allowedInputCategories',label:'允许输入及外发的数据类别',type:'list'},{key:'allowedOutputCategories',label:'允许输出的数据类别',type:'list'},{key:'allowedModelRegions',label:'允许模型处理地域',type:'list'},{key:'blockedInputPatterns',label:'输入拒绝正则规则',type:'lines',help:'每行一条 Go 正则表达式，保留量词中的逗号。覆盖范围以采用版本和实际回归用例为准。'},{key:'blockedOutputPatterns',label:'输出拒绝正则规则',type:'lines'},
   ]},
 ]

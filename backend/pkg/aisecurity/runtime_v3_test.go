@@ -37,7 +37,7 @@ func TestStrictHoldStreamUsesActualWireByteBudget(t *testing.T) {
 	padding := wireBudget - len(completion)
 	completion += strings.Repeat("\r\n", padding/2) + strings.Repeat("\n", padding%2)
 	for _, suffix := range []string{"", "\r\n"} {
-		raw, err := assembleModelStream(strings.NewReader(completion+suffix), model, limit, false, func() bool { return true })
+		raw, err := assembleModelStream(strings.NewReader(completion+suffix), model, limit, false, func() bool { return true }, nil)
 		if suffix == "" {
 			if err != nil || !bytes.Contains(raw, []byte("ordinary reply")) {
 				t.Fatalf("complete stream within the budget: %v", err)
@@ -159,12 +159,18 @@ func TestCacheHitsStillConsumeNonceInspectOutputAndReauthorize(t *testing.T) {
 	}
 }
 func TestExplicitFallbackReevaluatesEveryActualProviderAndNeverPolicyRetries(t *testing.T) {
-	for _, mode := range []string{"transient", "region", "output_policy"} {
+	for _, mode := range []string{"transient", "region", "output_policy", "redaction_scope"} {
 		t.Run(mode, func(t *testing.T) {
 			var primary, secondary, admissions atomic.Int32
 			events := []AuditRecord{}
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				primary.Add(1)
+				if mode == "redaction_scope" {
+					body, _ := io.ReadAll(r.Body)
+					if strings.Contains(string(body), "fixture@example.test") || !strings.Contains(string(body), "[REDACTED email]") {
+						t.Error("first provider did not receive the authorized redacted text")
+					}
+				}
 				if mode != "output_policy" {
 					w.WriteHeader(503)
 					io.WriteString(w, `{"error":"unavailable"}`)
@@ -180,10 +186,20 @@ func TestExplicitFallbackReevaluatesEveryActualProviderAndNeverPolicyRetries(t *
 			defer backup.Close()
 			c := fixture()
 			c.Models[0].ResponseFormat = "openai_chat"
+			if mode == "redaction_scope" {
+				c.Policy.AllowedInputCategories = append(c.Policy.AllowedInputCategories, "email")
+				c.Policy.AllowedOutputCategories = append(c.Policy.AllowedOutputCategories, "email")
+				c.Models[0].AllowedInputCategories = append(c.Models[0].AllowedInputCategories, "email")
+				c.Models[0].AllowedOutputCategories = append(c.Models[0].AllowedOutputCategories, "email")
+				c.Models[0].RedactTextCategories = []string{"email"}
+			}
 			m := c.Models[0]
 			m.ID = "backup-model"
 			m.EndpointRef = "backup"
 			m.Provider = "alternate"
+			if mode == "redaction_scope" {
+				m.RedactTextCategories = nil
+			}
 			if mode == "region" {
 				m.Region = "US"
 			}
@@ -196,13 +212,20 @@ func TestExplicitFallbackReevaluatesEveryActualProviderAndNeverPolicyRetries(t *
 			if err != nil {
 				t.Fatal(err)
 			}
-			out := gatewayRequest(g, "/v1/chat/completions", aliceToken, `{"model":"enterprise","messages":[{"role":"user","content":"request"}]}`, "")
+			input := "request"
+			if mode == "redaction_scope" {
+				input = "Contact fixture@example.test"
+			}
+			out := gatewayRequest(g, "/v1/chat/completions", aliceToken, fmt.Sprintf(`{"model":"enterprise","messages":[{"role":"user","content":%q}]}`, input), "")
 			if mode == "transient" {
 				if out.Code != 200 || secondary.Load() != 1 || admissions.Load() != 2 || len(events) != 6 {
 					t.Fatal(out.Code, out.Body.String(), secondary.Load(), admissions.Load(), len(events))
 				}
 			} else if out.Code < 400 || secondary.Load() != 0 || admissions.Load() != 1 {
-				t.Fatal("unsafe fallback", out.Code, secondary.Load(), admissions.Load())
+				t.Fatal("unsafe fallback", out.Code, secondary.Load(), admissions.Load(), out.Body.String())
+			}
+			if mode == "redaction_scope" && !strings.Contains(out.Body.String(), "fallback_text_redaction_scope_invalid") {
+				t.Fatal("redaction policy did not stop the fallback", out.Body.String())
 			}
 		})
 	}

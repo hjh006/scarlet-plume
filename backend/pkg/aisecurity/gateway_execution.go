@@ -52,7 +52,7 @@ func (g *gatewayHandler) beforeRuntime(ctx context.Context, r Request, d Decisio
 		fact.ApprovalID = r.ApprovalID
 	}
 	fact.SourceDigests = sourceDigestList(r)
-	if r.mediaInputProjection != nil {
+	if r.mediaInputProjection != nil && len(r.mediaDigests) > 0 {
 		fact.ProjectionBytes = int64(len(*r.mediaInputProjection))
 		fact.MediaBytes = r.mediaInputBytes
 		fact.MediaDigests = append([]string(nil), r.mediaDigests...)
@@ -214,6 +214,10 @@ func (g *gatewayHandler) execute(w http.ResponseWriter, in *http.Request, identi
 		actual = root
 		chain.Attempt = attempt
 		if attempt > 0 {
+			if !fallbackPreservesTextRedaction(c, root.ModelID, modelID) {
+				gatewayError(w, 403, "fallback_text_redaction_scope_invalid")
+				return
+			}
 			actual.ModelID = modelID
 			actual.RequestID = "fallback-" + hash(root.RequestID+"\x00"+modelID)
 		}

@@ -22,6 +22,8 @@ func (s *server) gatewayRoutes(mux *http.ServeMux) {
 		{"GET " + base, s.getGateway}, {"PUT " + base + "/config", s.saveGateway}, {"GET " + base + "/config/export", s.exportGateway},
 		{"POST " + base + "/credentials", s.createGatewayCredential}, {"DELETE " + base + "/credentials/{id}", s.revokeGatewayCredential},
 		{"GET " + base + "/audit", s.getGatewayAudit}, {"GET " + base + "/audit/export", s.getGatewayAudit}, {"GET " + base + "/reservations", s.getGatewayReservations}, {"POST " + base + "/cache/invalidate", s.invalidateGatewayCache},
+		{"GET " + base + "/finops", s.getGatewayFinOps},
+		{"PUT " + base + "/finops/{reservationId}/invoice", s.recordGatewayInvoice},
 	} {
 		mux.HandleFunc(route.pattern, s.workspace(false, route.fn))
 	}

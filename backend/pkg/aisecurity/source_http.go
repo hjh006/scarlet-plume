@@ -23,6 +23,8 @@ type DocumentSource = func(context.Context, Identity, []string) (map[string]Loca
 
 const DocumentSourceProtocolVersion = "scarlet-document-source-v1"
 
+var errDocumentSourceDenied = errors.New("document_source_access_denied")
+
 // NewHTTPDocumentSource implements the private source authorization profile in
 // docs/ai-security-source-connector.md. Source-side identity binding, current ACL,
 // leases and actual content hashes are mandatory; the gateway still intersects
@@ -71,6 +73,9 @@ func newHTTPDocumentSource(endpoint, token, workspace string, allowLoopback bool
 			return nil, errors.New("document source unavailable")
 		}
 		defer response.Body.Close()
+		if response.StatusCode == http.StatusForbidden {
+			return nil, errDocumentSourceDenied
+		}
 		kind, _, mimeErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
 		if response.StatusCode != 200 || response.Header.Get("Content-Encoding") != "" || mimeErr != nil || kind != "application/json" {
 			return nil, bad
@@ -99,9 +104,15 @@ func newHTTPDocumentSource(endpoint, token, workspace string, allowLoopback bool
 		result := map[string]LocalDocument{}
 		now, total := time.Now(), 0
 		for _, doc := range out.Documents {
+			if !slices.Contains(selected, doc.ID) || result[doc.ID].ID != "" {
+				return nil, bad
+			}
+			if !doc.Authorized {
+				return nil, errDocumentSourceDenied
+			}
 			sum := sha256.Sum256([]byte(doc.Content))
 			total += len(doc.Content)
-			if !slices.Contains(selected, doc.ID) || result[doc.ID].ID != "" || !validID(doc.Version) || !validID(doc.ACLVersion) || !doc.Authorized || !doc.AuthorizationExpiresAt.After(now) || doc.AuthorizationExpiresAt.After(now.Add(5*time.Minute)) || len(doc.Content) > 1<<20 || total > 4<<20 || !utf8.ValidString(doc.Content) || strings.ContainsRune(doc.Content, 0) || !digest.MatchString(doc.ContentDigest) || doc.ContentDigest != hex.EncodeToString(sum[:]) {
+			if !validID(doc.Version) || !validID(doc.ACLVersion) || !doc.AuthorizationExpiresAt.After(now) || doc.AuthorizationExpiresAt.After(now.Add(5*time.Minute)) || len(doc.Content) > 1<<20 || total > 4<<20 || !utf8.ValidString(doc.Content) || strings.ContainsRune(doc.Content, 0) || !digest.MatchString(doc.ContentDigest) || doc.ContentDigest != hex.EncodeToString(sum[:]) {
 				return nil, bad
 			}
 			expires := doc.AuthorizationExpiresAt

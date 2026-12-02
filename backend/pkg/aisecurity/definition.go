@@ -102,7 +102,7 @@ func definitionValue(d *json.Decoder, depth int, nodes *int, definition bool) (a
 	return token, nil
 }
 
-func (h *runtimeHandler) checkToolDefinition(ctx context.Context, r Request, t Tool, target Target, limit int) error {
+func (h *runtimeHandler) checkToolDefinition(ctx context.Context, r Request, t Tool, target Target, limit int, artifact ArtifactStatement) error {
 	id := r.RequestID + "-definition"
 	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": map[string]any{"_meta": mcpMeta()}})
 	req, err := http.NewRequestWithContext(ctx, "POST", target.URL, bytes.NewReader(body))
@@ -113,6 +113,7 @@ func (h *runtimeHandler) checkToolDefinition(ctx context.Context, r Request, t T
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", MCPVersion)
 	req.Header.Set("Mcp-Method", "tools/list")
+	setMCPArtifactExpectation(req.Header, artifact)
 	if target.Authorization != "" {
 		req.Header.Set("Authorization", target.Authorization)
 	}
@@ -121,6 +122,9 @@ func (h *runtimeHandler) checkToolDefinition(ctx context.Context, r Request, t T
 		return err
 	}
 	defer resp.Body.Close()
+	if !mcpArtifactDeploymentMatches(resp.Header, artifact) {
+		return errMCPArtifactDeployment
+	}
 	if resp.StatusCode != 200 {
 		return errors.New("tool definition response unsuccessful")
 	}
@@ -145,23 +149,29 @@ func (h *runtimeHandler) checkToolDefinition(ctx context.Context, r Request, t T
 	if strictJSON(bytes.NewReader(envelope.Result), &result) != nil || result.ResultType != "complete" || result.NextCursor != "" || len(result.Tools) > 256 {
 		return errors.New("tool definition list incomplete or unsupported")
 	}
-	found := false
+	expected := t.DefinitionDigests
+	if artifact.Digest == "" {
+		expected = map[string]string{r.Action: t.DefinitionDigests[r.Action]}
+	}
+	found := make(map[string]bool, len(expected))
 	for _, raw := range result.Tools {
-		var named struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(raw, &named) != nil {
+		var fields map[string]json.RawMessage
+		var name string
+		if json.Unmarshal(raw, &fields) != nil {
 			return errors.New("invalid tool definition")
 		}
-		if named.Name == r.Action {
+		if rawName, ok := fields["name"]; ok && json.Unmarshal(rawName, &name) != nil {
+			return errors.New("invalid tool definition")
+		}
+		if want, pinned := expected[name]; pinned {
 			actual, err := ToolDefinitionDigest(raw)
-			if err != nil || found || actual != t.DefinitionDigests[r.Action] {
+			if err != nil || found[name] || actual != want {
 				return errors.New("tool definition changed or ambiguous")
 			}
-			found = true
+			found[name] = true
 		}
 	}
-	if !found {
+	if len(found) != len(expected) {
 		return errors.New("pinned tool absent")
 	}
 	return nil

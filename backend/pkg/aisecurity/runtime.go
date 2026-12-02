@@ -193,7 +193,8 @@ func (h *runtimeHandler) audit(ctx context.Context, r Request, d Decision, stage
 	}
 	attempt, _ := ctx.Value(runtimeAttemptKey{}).(string)
 	evidence, _ := ctx.Value(cacheEvidenceKey{}).(*CacheEvidence)
-	record := AuditRecord{CacheEvidence: evidence, AttemptID: attempt, RuntimeProtocolVersion: RuntimeProtocolVersion, InspectionVersion: InspectionVersion, MCPProtocolVersion: mcpVersion, EventID: hex.EncodeToString(id[:]), RequestID: requestID, Stage: stage, ObservedAt: h.options.Now().UTC(), Decision: d, Execution: x}
+	usage, _ := ctx.Value(gatewayUsageKey{}).(*GatewayProviderUsage)
+	record := AuditRecord{ProviderUsage: usage, CacheEvidence: evidence, AttemptID: attempt, RuntimeProtocolVersion: RuntimeProtocolVersion, InspectionVersion: InspectionVersion, MCPProtocolVersion: mcpVersion, EventID: hex.EncodeToString(id[:]), RequestID: requestID, Stage: stage, ObservedAt: h.options.Now().UTC(), Decision: d, Execution: x}
 	if err := h.options.Audit(ctx, record); err != nil {
 		return err
 	}
@@ -417,6 +418,7 @@ func (h *runtimeHandler) rag(w http.ResponseWriter, in *http.Request, r Request,
 			return
 		}
 		out.Categories = unique(append(out.Categories, evaluated.Categories...))
+		out.Coverage = unique(append(out.Coverage, evaluated.Coverage...))
 		docs = append(docs, outputDoc{id, v.Version, catalog.ACLVersion, v.Content})
 	}
 	if !h.fresh(in.Context(), r, d) {
@@ -478,9 +480,18 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 			}
 		}
 	}
+	artifact, artifactRequired := requiredMCPArtifact(cfg.Policy.ArtifactProvenance, selectedTool)
+	if artifactRequired && artifact.Digest == "" {
+		h.finishError(w, in, r, d, "mcp_artifact_untrusted_or_changed", 403, Execution{Outcome: "not_attempted"})
+		return
+	}
 	if selectedTool.Protocol == "mcp_http" && len(selectedTool.DefinitionDigests) != 0 {
-		if h.checkToolDefinition(in.Context(), r, selectedTool, target, cfg.Policy.MaxOutputBytes) != nil {
-			h.finishError(w, in, r, d, "mcp_tool_definition_unverified_or_changed", 409, Execution{Outcome: "not_attempted"})
+		if err := h.checkToolDefinition(in.Context(), r, selectedTool, target, cfg.Policy.MaxOutputBytes, artifact); err != nil {
+			code := "mcp_tool_definition_unverified_or_changed"
+			if errors.Is(err, errMCPArtifactDeployment) {
+				code = "mcp_artifact_deployment_unverified_or_changed"
+			}
+			h.finishError(w, in, r, d, code, 409, Execution{Outcome: "not_attempted"})
 			return
 		}
 		d.Coverage = append(d.Coverage, "mcp_tool_definition_sha256_verified")
@@ -502,7 +513,12 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 			}
 		}
 		var payloadErr error
-		body, payloadErr = modelRequestBody(sourceInput(r), model)
+		if r.sourceModelInput != "" {
+			// prepareSources already assembled a validated normalized payload.
+			body = []byte(r.sourceModelInput)
+		} else {
+			body, payloadErr = modelRequestBody(sourceInput(r), model)
+		}
 		if stream, _ := ModelRequestStream(r.Input); stream && model.ResponseFormat != "openai_chat" {
 			payloadErr = errors.New("streaming requires typed chat response")
 		}
@@ -536,7 +552,7 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 				selected = model
 			}
 		}
-		cacheable = selected.ResponseFormat == "openai_chat" && selected.Media == nil && sourceCacheAllowed(r, cfg)
+		cacheable = selected.ResponseFormat == "openai_chat" && selected.Media == nil && len(selected.RedactTextCategories) == 0 && sourceCacheAllowed(r, cfg)
 	}
 	if cacheable {
 		if cached, hit, err := h.options.Cache.Get(in.Context(), scope); err != nil {
@@ -606,6 +622,7 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 		req.Header.Set("MCP-Protocol-Version", MCPVersion)
 		req.Header.Set("Mcp-Method", "tools/call")
 		req.Header.Set("Mcp-Name", r.Action)
+		setMCPArtifactExpectation(req.Header, artifact)
 	}
 	req.Header.Set("Idempotency-Key", d.RequestDigest)
 	if target.Authorization != "" {
@@ -622,7 +639,15 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 		h.finishError(w, in, r, d, "upstream_non_success_or_redirect", 502, x)
 		return
 	}
+	if !mcpArtifactDeploymentMatches(resp.Header, artifact) {
+		h.finishError(w, in, r, d, "mcp_artifact_deployment_unverified_or_changed", 502, Execution{Attempted: true, Outcome: "unknown", HTTPStatus: resp.StatusCode})
+		return
+	}
+	if artifactRequired {
+		d.Coverage = append(d.Coverage, "mcp_artifact_deployment_confirmed")
+	}
 	var raw []byte
+	var streamResponseID string
 	stream, streamErr := ModelRequestStream(r.Input)
 	if r.Kind == "model" && streamErr == nil && stream {
 		var selected Model
@@ -635,7 +660,7 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 		if resp.Header.Get("Content-Type") != "text/event-stream" && !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream;") {
 			e = errors.New("SSE required")
 		} else {
-			raw, e = assembleModelStream(resp.Body, selected, cfg.Policy.MaxOutputBytes, fixed, func() bool { return h.fresh(in.Context(), r, d) && in.Context().Err() == nil })
+			raw, e = assembleModelStream(resp.Body, selected, cfg.Policy.MaxOutputBytes, fixed, func() bool { return h.fresh(in.Context(), r, d) && in.Context().Err() == nil }, &streamResponseID)
 		}
 		if e == nil {
 			d.Coverage = append(d.Coverage, "streaming_strict_hold")
@@ -669,18 +694,21 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 			}
 		}
 		var normalizedErr error
-		if fixed, _ := in.Context().Value(bifrostReplyKey{}).(bool); fixed {
+		fixed, _ := in.Context().Value(bifrostReplyKey{}).(bool)
+		if fixed {
 			raw, normalizedErr = normalizeBifrostEnvelope(raw)
 			if normalizedErr != nil {
 				h.finishError(w, in, r, d, "bifrost_response_envelope_invalid", 422, Execution{Attempted: true, Outcome: "blocked_output", HTTPStatus: resp.StatusCode})
 				return
 			}
 		}
+		providerResponse := raw
 		raw, normalizedErr = normalizeModelOutputWithMedia(in.Context(), raw, selected, h.options.MediaProcessor)
 		if normalizedErr != nil {
 			h.finishError(w, in, r, d, "model_response_target_or_schema_invalid", 422, Execution{Attempted: true, Outcome: "blocked_output", HTTPStatus: resp.StatusCode})
 			return
 		}
+		in = in.WithContext(withGatewayProviderUsage(in.Context(), providerResponse, selected, fixed, streamResponseID))
 		checked := r
 		checked.Output = string(raw)
 		// The normalized bytes are not yet inspected. This is the sole output
@@ -697,12 +725,34 @@ func (h *runtimeHandler) forward(w http.ResponseWriter, in *http.Request, r Requ
 		} else {
 			outputD.Coverage = append(outputD.Coverage, "generic_json_response_without_provider_schema_verification")
 		}
+		if outputD.Outcome == "allow" {
+			var masked bool
+			raw, masked, normalizedErr = maskedModelOutput(raw, selected)
+			if normalizedErr != nil || len(raw) > cfg.Policy.MaxOutputBytes {
+				h.finishError(w, in, r, outputD, "model_output_text_redaction_failed", 422, Execution{Attempted: true, Outcome: "blocked_output", HTTPStatus: resp.StatusCode})
+				return
+			}
+			if masked {
+				outputD.Coverage = append(outputD.Coverage, "model_output_text_redacted_v1")
+			}
+		}
 	} else {
 		found, code := inspect(string(raw), cfg.Policy.MaxOutputBytes, cfg.Policy.BlockedOutputPatterns, cfg.Policy.Inspection)
 		outputD.Categories = unique(append(outputD.Categories, found...))
 		if code != "" || !allowedCategories(found, cfg.Policy.AllowedOutputCategories, nil, false) {
 			outputD.Outcome = "deny"
 			outputD.Code = "tool_output_denied"
+		} else {
+			for _, app := range cfg.Applications {
+				if app.ID != r.ApplicationID {
+					continue
+				}
+				if !inspectContext(&outputD, app.ContextProtection, "tool_output", string(raw)) {
+					outputD.Outcome = "deny"
+					outputD.Code = "context_instruction_tool_output_denied"
+				}
+				break
+			}
 		}
 	}
 	if outputD.Outcome != "allow" {

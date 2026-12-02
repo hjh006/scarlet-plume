@@ -14,6 +14,7 @@ import { aiApprovalId, aiApprovalReviewNote, type AIApprovalDecision, type AIApp
 import { aiConfigHasDuplicateIds, aiText, buildAIRequest, buildAIWireRequest, validateAIConfigurationExtensions, validateAIModelPayload, validateAIToolProtocol, validateAIToolRequest, newAIRequestId, type AIRecord, type AIRequestDraft } from './ai-security-editor'
 import { aiDecision, aiDecisionLabel, aiReason, aiRecords, aiSections, aiString, type AISecurityBundle } from './ai-security'
 import { runtimeEvidenceQuery, type RuntimeEvidencePage, type RuntimeFilters, type RuntimeSource } from './ai-security-runtime'
+import AIAgentInventory from './AIAgentInventory.vue'
 import './ai-security.css'
 
 const props=defineProps<{workspace:Workspace;initialTab?:string}>()
@@ -26,6 +27,8 @@ const draftRevision=ref(0)
 const configuration=ref<AIRecord>({})
 const savedConfiguration=ref('')
 const loading=ref(true),busy=ref(''),error=ref(''),feedback=ref('')
+const canReadAgentInventory = ['owner', 'operator', 'reviewer'].includes(props.workspace.role)
+const agentInventoryPage = props.initialTab === 'agents' && canReadAgentInventory
 const requestedTab=props.initialTab || 'configuration'
 const initialKind:AIRequestDraft['kind']=requestedTab==='runtime'?'model':requestedTab==='agent'?'tool':'rag'
 const initialTab=['rag','runtime','agent'].includes(requestedTab)?'evaluate':['configuration','evaluate','approvals','evaluations','evidence','deploy'].includes(requestedTab)?requestedTab:'configuration'
@@ -298,13 +301,14 @@ async function download(kind:'export'|'runtime-config') {
 }
 function openAdvanced() { advancedOpen.value=!advancedOpen.value;if(advancedOpen.value)advanced.value=JSON.stringify(configuration.value,null,2) }
 function timestamp(item:AIRecord) { const value=aiString(item,'createdAt','evaluatedAt','observedAt');return value?formatDate(value):'未提供时点' }
-onMounted(()=>{approvalTimer=setInterval(()=>approvalClock.value=Date.now(),1000);void reload()})
+onMounted(()=>{if(!agentInventoryPage){approvalTimer=setInterval(()=>approvalClock.value=Date.now(),1000);void reload()}})
 onUnmounted(()=>{clearInterval(approvalTimer);clearToken();controller.abort()})
 </script>
 
 <template>
-  <section class="ai-security-workspace ai-evidence-workspace" :aria-busy="loading || !!busy">
-    <header class="page-header"><div><p class="eyebrow">数据与 AI 安全 / 检索、模型与工具</p><h1>让 AI 的数据使用和动作有据可控</h1><p>维护可信配置，评估知识访问、模型外发与 Agent 工具请求，保留版本及验证记录。</p></div><div class="page-actions"><a class="button button-secondary" :href="home+'/security-platform'">八方向能力工作台</a><button class="button button-secondary" :disabled="loading || !!busy" @click="reload">{{ dirty?'重新载入并丢弃配置草稿':'刷新配置与证据' }}</button></div></header>
+  <AIAgentInventory v-if="agentInventoryPage" :workspace="workspace" @session-expired="emit('sessionExpired')" />
+  <section v-else class="ai-security-workspace ai-evidence-workspace" :aria-busy="loading || !!busy">
+    <header class="page-header"><div><p class="eyebrow">数据与 AI 安全 / 检索、模型与工具</p><h1>让 AI 的数据使用和动作有据可控</h1><p>维护可信配置，评估知识访问、模型外发与 Agent 工具请求，保留版本及验证记录。</p></div><div class="page-actions"><a class="button button-secondary" :href="home+'/security-platform'">八方向能力工作台</a><a v-if="canReadAgentInventory" class="button button-secondary" :href="home+'/ai-security?tab=agents'">Agent 资产与授权</a><button class="button button-secondary" :disabled="loading || !!busy" @click="reload">{{ dirty?'重新载入并丢弃配置草稿':'刷新配置与证据' }}</button></div></header>
     <p v-if="configNeedsReadback" class="message message-warning" role="status">上次配置保存需要重新核对服务端修订；草稿保持原值，请明确重载配置后再提交。</p><div v-if="approvalRequestRecovery" class="message message-warning" role="status"><p>原请求 {{approvalRequestRecovery.requestId}} 的申请结果需要核对。不能把没有回包视为没有申请；新引用也不会自动清除此状态。</p><button class="button button-secondary" :disabled="!!busy" @click="readApprovalRecovery">读取最新批准申请并核对原请求</button><button v-if="approvalRequestRecovery.read" class="button button-secondary" :disabled="!!busy" @click="approvalRequestRecovery=undefined;renewRequest()">已核对记录，准备新的请求申请</button><p v-if="approvalRequestRecovery.read">已读取最新有界申请页；原请求未出现在本页不证明没有申请。请按请求引用继续分页核对。</p><ul v-if="approvalRequestRecovery.read && approvalRecoveryItems.length"><li v-for="item in approvalRecoveryItems" :key="aiString(item,'id')">原请求关联申请 #{{aiString(item,'id')}} · {{aiDecisionLabel(item)}}</li></ul></div><p v-if="error" class="message message-error" role="alert">{{ error }}</p><p v-if="feedback" class="message message-success" role="status">{{ feedback }}</p>
     <p v-if="loading && !bundle" class="message" role="status">正在载入 AI 配置与证据…</p><section v-if="!bundle && !loading" class="panel ai-security-empty"><h2>尚未取得 AI 安全配置</h2><p>当前无法确认已保存策略、运行来源或发布版本。可重新读取，或联系工作区负责人核对服务状态。</p><button class="button button-secondary" @click="reload">重新读取配置与证据</button></section>
     <template v-if="bundle">
