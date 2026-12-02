@@ -260,6 +260,30 @@ func TestActualChatModelResponseNormalizationAndStructuredOutputGuard(t *testing
 	}
 }
 
+func TestLlamaChatResponseNormalizesOnlyKnownMetadata(t *testing.T) {
+	base := `{"object":"chat.completion","model":"handbook","choices":[{"index":0,"message":{"role":"assistant","content":"处理活动"},"finish_reason":"stop"}],"usage":{"completion_tokens":4,"prompt_tokens":33,"total_tokens":37,"prompt_tokens_details":{"cached_tokens":24}},"timings":{"cache_n":24,"prompt_n":9,"prompt_ms":192.168,"prompt_per_token_ms":21.352,"prompt_per_second":46.834020232296744,"predicted_n":4,"predicted_ms":6.672,"predicted_per_token_ms":6.672,"predicted_per_second":149.8800959232614}}`
+	model := Model{ID: "handbook", Provider: "llama.cpp", ResponseFormat: "openai_chat"}
+	got, err := normalizeModelOutput([]byte(base), model)
+	if err != nil || string(got) != `{"model":"handbook","output":"处理活动","finishReason":"stop"}` {
+		t.Fatalf("unexpected normalized output: %s, %v", got, err)
+	}
+	for _, raw := range []string{
+		strings.Replace(base, `"cached_tokens":24`, `"cached_tokens":34`, 1),
+		strings.Replace(base, `"predicted_n":4`, `"predicted_n":4,"other":0`, 1),
+		strings.Replace(base, `"predicted_n":4`, `"predicted_n":-1`, 1),
+		strings.Replace(base, `"prompt_ms":192.168`, `"prompt_ms":"unexpected"`, 1),
+		strings.Replace(base, `"model":"handbook"`, `"model":"different"`, 1),
+	} {
+		if _, err := normalizeModelOutput([]byte(raw), model); err == nil {
+			t.Fatalf("accepted an unsupported response: %s", raw)
+		}
+	}
+	model.Provider = "another-provider"
+	if _, err := normalizeModelOutput([]byte(base), model); err == nil {
+		t.Fatal("accepted llama.cpp metadata from a different configured provider")
+	}
+}
+
 func TestAmbiguousRuntimeJSONAndModelSelectorsNeverReachUpstream(t *testing.T) {
 	var hits atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

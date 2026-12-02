@@ -6,6 +6,55 @@ import (
 	"errors"
 )
 
+type chatResponseUsage struct {
+	modelUsage
+	PromptDetails json.RawMessage `json:"prompt_tokens_details,omitempty"`
+}
+
+func (u *chatResponseUsage) valid(provider string) bool {
+	if u == nil {
+		return true
+	}
+	if !u.modelUsage.valid() {
+		return false
+	}
+	if len(u.PromptDetails) == 0 {
+		return true
+	}
+	var details struct {
+		CachedTokens *int64 `json:"cached_tokens"`
+	}
+	if provider != "llama.cpp" || u.PromptTokens == nil || strictJSON(bytes.NewReader(u.PromptDetails), &details) != nil {
+		return false
+	}
+	return details.CachedTokens != nil && *details.CachedTokens >= 0 && *details.CachedTokens <= *u.PromptTokens
+}
+
+type llamaChatTimings struct {
+	CacheTokens        int64   `json:"cache_n"`
+	PromptTokens       int64   `json:"prompt_n"`
+	PromptMillis       float64 `json:"prompt_ms"`
+	PromptMillisPer    float64 `json:"prompt_per_token_ms"`
+	PromptPerSecond    float64 `json:"prompt_per_second"`
+	PredictedTokens    int64   `json:"predicted_n"`
+	PredictedMillis    float64 `json:"predicted_ms"`
+	PredictedMillisPer float64 `json:"predicted_per_token_ms"`
+	PredictedPerSecond float64 `json:"predicted_per_second"`
+}
+
+func (timing *llamaChatTimings) valid() bool {
+	if timing == nil || timing.CacheTokens < 0 || timing.PromptTokens < 0 || timing.PredictedTokens < 0 {
+		return false
+	}
+	for _, value := range []float64{timing.PromptMillis, timing.PromptMillisPer, timing.PromptPerSecond,
+		timing.PredictedMillis, timing.PredictedMillisPer, timing.PredictedPerSecond} {
+		if value < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // normalizeModelOutput is opt-in to retain existing JSON clients. A normalized
 // chat result contains only checked text, never raw provider extension fields.
 func normalizeModelOutput(raw []byte, model Model) ([]byte, error) {
@@ -27,12 +76,20 @@ func normalizeModelOutput(raw []byte, model Model) ([]byte, error) {
 			FinishReason string          `json:"finish_reason"`
 			Logprobs     json.RawMessage `json:"logprobs,omitempty"`
 		} `json:"choices"`
-		Usage             *modelUsage `json:"usage,omitempty"`
-		SystemFingerprint *string     `json:"system_fingerprint,omitempty"`
-		ServiceTier       string      `json:"service_tier,omitempty"`
+		Usage             *chatResponseUsage `json:"usage,omitempty"`
+		SystemFingerprint *string            `json:"system_fingerprint,omitempty"`
+		ServiceTier       string             `json:"service_tier,omitempty"`
+		Timings           json.RawMessage    `json:"timings,omitempty"`
 	}
-	if strictJSON(bytes.NewReader(raw), &response) != nil || response.Object != "chat.completion" || len(response.Choices) != 1 || !response.Usage.valid() {
+	if strictJSON(bytes.NewReader(raw), &response) != nil || response.Object != "chat.completion" ||
+		len(response.Choices) != 1 || !response.Usage.valid(model.Provider) {
 		return nil, errors.New("unsupported model response schema")
+	}
+	if len(response.Timings) != 0 {
+		var timing *llamaChatTimings
+		if model.Provider != "llama.cpp" || strictJSON(bytes.NewReader(response.Timings), &timing) != nil || !timing.valid() {
+			return nil, errors.New("unsupported model timing metadata")
+		}
 	}
 	expected := model.UpstreamModel
 	if expected == "" {
